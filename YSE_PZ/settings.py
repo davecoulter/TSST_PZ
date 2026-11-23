@@ -182,9 +182,12 @@ DATABASES = {
 
 EXPLORER_CONNECTIONS = { 'Explorer': 'explorer' }
 EXPLORER_DEFAULT_CONNECTION = 'explorer'
-# Allow all users to access and modify SQL Explorer queries.
-EXPLORER_PERMISSION_VIEW = lambda u: u
-EXPLORER_PERMISSION_CHANGE = lambda u: u
+# #86: Explorer runs raw SQL that no visibility rule can filter, so it's superusers' only. (These used
+# to be `lambda u: u`: the argument is the request, always truthy, so anyone, logged out included,
+# could run and save queries.) Other users reach saved queries only through dashboard links, whose
+# rows are narrowed by TransientService.filter_query_results.
+EXPLORER_PERMISSION_VIEW = lambda request: request.user.is_superuser
+EXPLORER_PERMISSION_CHANGE = lambda request: request.user.is_superuser
 
 REST_FRAMEWORK = {
     # #86: a login for everything, and writes by the rule set (YSE_App/access.py, RulePermission).

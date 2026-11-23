@@ -1,5 +1,5 @@
 import django
-from django.http import HttpResponse,JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import render, get_object_or_404
 from .models import *
 from django.db import models
@@ -1214,7 +1214,7 @@ def get_transient(request, slug):
 
 @login_or_basic_auth_required
 def get_rising_transients(request,ndays):
-    qs = TransientService.visible_transients(request.user, recent_rising_transient_queryset(ndays=ndays))
+    qs = TransientService.visible_transients(request.user, recent_rising_transient_queryset(ndays=int(ndays)))
 
     return_dict = {"transient":""}
     for transient in qs:
@@ -1306,9 +1306,9 @@ def query_api(request,query_name):
     query = Query.objects.filter(title=unquote(query_name))
     if len(query):
         query = query[0]
-        if 'yse_app_transient' not in query.sql.lower(): return Http404('Invalid Query')
-        if 'name' not in query.sql.lower(): return Http404('Invalid Query')
-        if not query.sql.lower().startswith('select'): return Http404('Invalid Query')
+        if 'yse_app_transient' not in query.sql.lower(): raise Http404('Invalid Query')
+        if 'name' not in query.sql.lower(): raise Http404('Invalid Query')
+        if not query.sql.lower().startswith('select'): raise Http404('Invalid Query')
         cursor = connections['explorer'].cursor()
         cursor.execute(query.sql.replace('%','%%'), ())
         field_names = [c[0] for c in cursor.description]
@@ -1317,7 +1317,7 @@ def query_api(request,query_name):
         transients = TransientService.filter_query_results(request.user, field_vals)
     else:
         try: transients = TransientService.visible_transients(request.user, getattr(yse_python_queries,unquote(query_name))())
-        except: return Http404('Invalid Query')
+        except Exception: raise Http404('Invalid Query')  # no such saved or python query, or it fails
         field_names = field_vals = None
 
     # Only superusers see a query's raw rows (#86): any column of any table can be in them. Everyone

@@ -16,10 +16,11 @@ from .yse_utils.yse_forms import MoveYSEFormView
 from . import surveypages
 from YSE_App.yse_utils import yse_pointings, yse_view_utils
 from YSE_App.views import SearchResultsView
+from YSE_App.access import superuser_required  # #86: the legacy YSE pages below are superusers' only
 from YSE_App.util import submit_to_tns
 
 # #86: what the API offers is public; every request for data needs credentials (RulePermission)
-schema_view = get_schema_view(title='Young Supernova Experiment (YSE) API', permission_classes=[AllowAny])
+schema_view = get_schema_view(title='STZ-PZ API', permission_classes=[AllowAny])
 
 
 class OpenAPIRootView(routers.APIRootView):
@@ -32,7 +33,7 @@ urlpatterns = [
     # ex: /yse/
     re_path(r'^$', views.index, name='index'),
     re_path(r'^dashboard/$', views.dashboard, name='dashboard'),
-    re_path(r'^yse_home/$', views.yse_home, name='yse_home'),
+    re_path(r'^yse_home/$', superuser_required(views.yse_home), name='yse_home'),
     re_path(r'^candidates/$', candidate_views.candidate_dashboard, name='candidate_dashboard'),
     re_path(r'^archived/$', views.archived_dashboard, name='archived_dashboard'),
     re_path(r'^candidate/(?P<slug>[^/]+)/$', candidate_views.candidate_detail, name='candidate_detail'),
@@ -48,7 +49,7 @@ urlpatterns = [
     path('tns/report/<uuid:batch>/', tns_views.tns_report_results, name='tns_report_results'),
     path('tns/report/<uuid:batch>/check/', tns_views.tns_report_check, name='tns_report_check'),
     re_path(r'^personaldashboard/$', views.personaldashboard, name='personaldashboard'),
-    re_path(r'^calendar/$', views.calendar, name='calendar'),
+    re_path(r'^calendar/$', superuser_required(views.calendar), name='calendar'),
     re_path(r'^followup/$', views.followup, name='followup'),
     re_path(r'^transient_tags/$', views.transient_tags, name='transient_tags'),
     re_path(r'^get_transient_tags/$', views.get_transient_tags, name='get_transient_tags'),
@@ -60,62 +61,62 @@ urlpatterns = [
     re_path(r'^contact/$', surveypages.contact, name='contact'),
     re_path(r'^acknowledgements/$', surveypages.acknowledgements, name='acknowledgements'),
     
-    re_path(r'^dashboard_example/$', views.dashboard_example, name='dashboard_example'),
+    re_path(r'^dashboard_example/$', superuser_required(views.dashboard_example), name='dashboard_example'),
     re_path(r'^transient_edit/$', views.transient_edit, name='transient_edit'),
     re_path(r'^transient_edit/(?P<transient_id>[0-9]+)/$', views.transient_edit, name='transient_edit'),
     re_path(r'^transient_detail/(?P<slug>.*)/$', views.transient_detail, name='transient_detail'),
-    re_path(r'^submit_to_tns/(?P<transient_name>.*)/$', submit_to_tns.submit_to_tns, name='submit_to_tns'),
+    re_path(r'^submit_to_tns/(?P<transient_name>.*)/$', superuser_required(submit_to_tns.submit_to_tns), name='submit_to_tns'),  # legacy TNS submit (#86)
     re_path(r'^transient_summary/(?P<status_or_query_name>.*)/$', views.transient_summary, name='transient_summary'),
 
     re_path(r'^observing_calendar/$', views.observing_calendar, name='observing_calendar'),
     re_path(r'^too_calendar/$', views.too_calendar, name='too_calendar'),
-    re_path(r'^yse_observing_calendar/$', views.yse_observing_calendar, name='yse_observing_calendar'),
-    re_path(r'^decam_observing_calendar/$', views.decam_observing_calendar, name='decam_observing_calendar'),
-    re_path(r'^yse_planning/$', yse_views.yse_planning, name='yse_planning'),
-    re_path(r'^yse_fields/(?P<ra_min_hour>.*)/(?P<ra_max_hour>.*)/(?P<min_mag>.*)/$', yse_views.yse_fields, name='yse_fields'),
-    re_path(r'^yse_sky/$', yse_views.yse_sky, name='yse_sky'),
-    re_path(r'^select_yse_fields/$', yse_views.select_yse_fields, name='select_yse_fields'),
-    re_path(r'^move_yse_field/$', MoveYSEFormView.as_view(), name='move_yse_field'),
-    re_path(r'^return_serialized_transients/$', yse_views.return_serialized_transients, name='return_serialized_transients'),
-    re_path(r'^msb_detail/(?P<msb>.*)$', yse_views.msb_detail, name='msb_detail'),
+    re_path(r'^yse_observing_calendar/$', superuser_required(views.yse_observing_calendar), name='yse_observing_calendar'),
+    re_path(r'^decam_observing_calendar/$', superuser_required(views.decam_observing_calendar), name='decam_observing_calendar'),
+    re_path(r'^yse_planning/$', superuser_required(yse_views.yse_planning), name='yse_planning'),
+    re_path(r'^yse_fields/(?P<ra_min_hour>.*)/(?P<ra_max_hour>.*)/(?P<min_mag>.*)/$', superuser_required(yse_views.yse_fields), name='yse_fields'),
+    re_path(r'^yse_sky/$', superuser_required(yse_views.yse_sky), name='yse_sky'),
+    re_path(r'^select_yse_fields/$', superuser_required(yse_views.select_yse_fields), name='select_yse_fields'),
+    re_path(r'^move_yse_field/$', superuser_required(MoveYSEFormView.as_view()), name='move_yse_field'),
+    re_path(r'^return_serialized_transients/$', superuser_required(yse_views.return_serialized_transients), name='return_serialized_transients'),
+    re_path(r'^msb_detail/(?P<msb>.*)$', superuser_required(yse_views.msb_detail), name='msb_detail'),
     re_path(r'^delete_followup/(?P<followup_id>[0-9_-]+)/$', views.delete_followup, name='delete_followup'),
 
-    re_path(r'^toggleTargetField/$', yse_view_utils.toggle_field, name='toggle_field'),
-    re_path(r'^toggleFieldSet/$', yse_view_utils.toggle_fieldset, name='toggle_fieldset'),
-    re_path(r'^getFieldVerts/$', yse_view_utils.get_field_verts, name='get_field_verts'),
-    re_path(r'^getSNVerts/$', yse_view_utils.get_sn_verts, name='get_sn_verts'),
-    re_path(r'^getFieldMSBVerts/$', yse_view_utils.get_fieldmsb_verts, name='get_fieldmsb_verts'),
-    re_path(r'^initDrawFields/$', yse_view_utils.init_draw_fields, name='init_draw_fields'),
-    re_path(r'^initDrawTransients/$', yse_view_utils.init_draw_transients, name='init_draw_transients'),
-    re_path(r'^initDrawFieldsDetail/$', yse_view_utils.init_draw_fields_detail, name='init_draw_fields_detail'),
-    re_path(r'^updateTargetFieldLocations/$', yse_view_utils.update_target_field_locations, name='update_target_field_locations'),
+    re_path(r'^toggleTargetField/$', superuser_required(yse_view_utils.toggle_field), name='toggle_field'),
+    re_path(r'^toggleFieldSet/$', superuser_required(yse_view_utils.toggle_fieldset), name='toggle_fieldset'),
+    re_path(r'^getFieldVerts/$', superuser_required(yse_view_utils.get_field_verts), name='get_field_verts'),
+    re_path(r'^getSNVerts/$', superuser_required(yse_view_utils.get_sn_verts), name='get_sn_verts'),
+    re_path(r'^getFieldMSBVerts/$', superuser_required(yse_view_utils.get_fieldmsb_verts), name='get_fieldmsb_verts'),
+    re_path(r'^initDrawFields/$', superuser_required(yse_view_utils.init_draw_fields), name='init_draw_fields'),
+    re_path(r'^initDrawTransients/$', superuser_required(yse_view_utils.init_draw_transients), name='init_draw_transients'),
+    re_path(r'^initDrawFieldsDetail/$', superuser_required(yse_view_utils.init_draw_fields_detail), name='init_draw_fields_detail'),
+    re_path(r'^updateTargetFieldLocations/$', superuser_required(yse_view_utils.update_target_field_locations), name='update_target_field_locations'),
 
     #re_path(r'^yse_msb/$', yse_views.yse_msb, name='yse_msb'),
-    re_path(r'^yse_pointings/(?P<field_name>.*)/(?P<snid>[a-zA-Z0-9_-]+)/$', yse_pointings.get_yse_pointings, name='yse_pointings'),
-    re_path(r'^yse_pointings_plot/(?P<field_name>.*)/(?P<snid>[a-zA-Z0-9_-]+)/$', yse_pointings.yse_pointing_plot, name='yse_pointings_plot'),
-    re_path(r'^adjust_yse_pointings/(?P<field_name>.*)/(?P<snid>[a-zA-Z0-9_-]+)/$', yse_pointings.adjust_yse_pointings, name='adjust_yse_pointings'),
-    re_path(r'^adjust_yse_pointings_plot/(?P<field_name>.*)/(?P<snid>[a-zA-Z0-9_-]+)/$', yse_pointings.adjust_yse_pointings_plot, name='adjust_yse_pointings_plot'),
+    re_path(r'^yse_pointings/(?P<field_name>.*)/(?P<snid>[a-zA-Z0-9_-]+)/$', superuser_required(yse_pointings.get_yse_pointings), name='yse_pointings'),
+    re_path(r'^yse_pointings_plot/(?P<field_name>.*)/(?P<snid>[a-zA-Z0-9_-]+)/$', superuser_required(yse_pointings.yse_pointing_plot), name='yse_pointings_plot'),
+    re_path(r'^adjust_yse_pointings/(?P<field_name>.*)/(?P<snid>[a-zA-Z0-9_-]+)/$', superuser_required(yse_pointings.adjust_yse_pointings), name='adjust_yse_pointings'),
+    re_path(r'^adjust_yse_pointings_plot/(?P<field_name>.*)/(?P<snid>[a-zA-Z0-9_-]+)/$', superuser_required(yse_pointings.adjust_yse_pointings_plot), name='adjust_yse_pointings_plot'),
     re_path(r'^yse_msb_change/(?P<field_to_drop>.*)/(?P<field_to_add>.*)/(?P<snid>[a-zA-Z0-9_-]+)/(?P<ra_to_add>.*)/(?P<dec_to_add>.*)/$', 
-        yse_views.yse_msb_change, name='yse_msb_change'),
+        superuser_required(yse_views.yse_msb_change), name='yse_msb_change'),
 
-    re_path(r'^yse_oncall_calendar/$', views.yse_oncall_calendar, name='yse_oncall_calendar'),
+    re_path(r'^yse_oncall_calendar/$', superuser_required(views.yse_oncall_calendar), name='yse_oncall_calendar'),
     re_path(r'^observing_night/(?P<telescope>.*)/(?P<obs_date>[a-zA-Z0-9_-]+)/(?P<pi_name>.*)$', views.observing_night, name='observing_night'),
     re_path(r'^too_requests/(?P<telescope>.*)/(?P<pi_name>.*)/$', views.too_requests, name='too_requests'),
     #re_path(r'^survey_observing_calendar/$', views.survey_observing_calendar, name='survey_observing_calendar'),
-    re_path(r'^yse_observing_night/(?P<obs_date>[a-zA-Z0-9_-]+)/$', views.yse_observing_night, name='yse_observing_night'),
-    re_path(r'^view_yse_fields/$', view_utils.view_yse_fields, name='view_yse_fields'),
+    re_path(r'^yse_observing_night/(?P<obs_date>[a-zA-Z0-9_-]+)/$', superuser_required(views.yse_observing_night), name='yse_observing_night'),
+    re_path(r'^view_yse_fields/$', superuser_required(view_utils.view_yse_fields), name='view_yse_fields'),
 
     re_path(r'^get_transient/(?P<slug>.*)/$', data_utils.get_transient, name='get_transient'),
     re_path(r'^get_rising_transients/(?P<ndays>[a-zA-Z0-9_-]+)/$', data_utils.get_rising_transients, name='get_rising_transients'),
     re_path(r'^add_transient/', data_utils.add_transient, name='add_transient'),
     re_path(r'^add_candidate/', candidate_ingest.add_candidate, name='add_candidate'),
-    re_path(r'^add_yse_survey_obs/', data_utils.add_yse_survey_obs, name='add_yse_survey_obs'),
-    re_path(r'^add_yse_survey_fields/', data_utils.add_yse_survey_fields, name='add_yse_survey_fields'),
+    re_path(r'^add_yse_survey_obs/', superuser_required(data_utils.add_yse_survey_obs), name='add_yse_survey_obs'),
+    re_path(r'^add_yse_survey_fields/', superuser_required(data_utils.add_yse_survey_fields), name='add_yse_survey_fields'),
 
-    re_path(r'^add_gw_candidate/', data_utils.add_gw_candidate, name='add_gw_candidate'),
+    re_path(r'^add_gw_candidate/', superuser_required(data_utils.add_gw_candidate), name='add_gw_candidate'),
     re_path(r'^add_transient_phot/', data_utils.add_transient_phot, name='add_transient_phot'),
     re_path(r'^add_transient_spec/', data_utils.add_transient_spec, name='add_transient_spec'),
-    re_path(r'^ztf_forced_phot/(?P<slug>.*)/$', views.ztf_forced_phot, name='ztf_forced_phot'),
+    re_path(r'^ztf_forced_phot/(?P<slug>.*)/$', superuser_required(views.ztf_forced_phot), name='ztf_forced_phot'),
     re_path(r'^get_host/(?P<ra>\d+\.\d+)/(?P<dec>[+-]?\d+\.\d+)/(?P<sep>\d+\.?\d*)/$', data_utils.get_host, name='get_host'),
     re_path(r'^get_rising_transients_box/(?P<ra>\d+\.\d+)/(?P<dec>[+-]?\d+\.\d+)/(?P<ra_width>\d+\.?\d*)/(?P<dec_width>\d+\.?\d*)/$',
         data_utils.get_rising_transients_box, name='get_rising_transients_box'),
@@ -190,7 +191,10 @@ urlpatterns = [
     re_path(r'^get_legacy_image/(?P<transient_id>[0-9]+)',
         view_utils.get_legacy_image, name='get_legacy_image'),
 
-    path('accounts/', include('django.contrib.auth.urls')),
+    # #86: only changing one's password (users replace their first one); Django's other auth pages are
+    # left out: its login page had no template (ours is /login/), and SSO makes password reset moot
+    path('accounts/password_change/', auth_views.PasswordChangeView.as_view(), name='password_change'),
+    path('accounts/password_change/done/', auth_views.PasswordChangeDoneView.as_view(), name='password_change_done'),
     re_path(r'^explorer/', include('explorer.urls')),
     #url(r'^silk/', include('silk.urls', namespace='silk')),
 ]

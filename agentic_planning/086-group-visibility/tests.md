@@ -90,13 +90,14 @@ Status: ✅ done · ⏳ to write (part named) · 🧪 manual check on the produc
 
 | Surface | Checks | Status |
 |---|---|---|
-| Legacy YSE pages | superuser-only | ⏳ |
-| Explorer | superuser-only | ⏳ |
+| Legacy YSE pages | superuser-only (33 routes, wrapped in `urls.py`); the general observing pages stay open, by the group rule | ✅ part 4 (`test_url_sweep`: a 403 for the outsider, swept logged out) |
+| Explorer | superuser-only (it was open to anyone, logged out included) | ✅ part 4 (logged-out sweep) |
 | TNS pages | `mutate_tns_metadata`; superusers pass; the select page lists only transients the user can edit | ⏳ |
 | Group access in the admin | the transient page's photometry and spectra inlines save their groups; the `Public` warning is shown; the edit link is superuser-only | ⏳ |
 | "Set group access" action | superuser-only; adds or removes a group on the ticked transients and, as chosen, their photometry, spectra, comments and follow-ups; red confirmation when `Public` is involved; recorded in the admin history; "has no group" filter lists exactly the ungrouped transients | ⏳ |
 | Choosing `Public` for data | refused to curators on upload and on the API; allowed only through release paths and to superusers | ⏳ |
 | Navigation | the TNS Integration and Admin submenus show only to the right users | ⏳ |
-| **URL sweep, logged in** | every URL as a group-B user: A's name, slug and coordinates in no response; skips listed with reasons | ⏳ |
-| **URL sweep, logged out** | every URL: a login redirect or 401/403, except the listed exceptions | ⏳ |
+| **URL sweep, logged in** | every named URL (app, API, Explorer, admin) as a group-B user, built to point at a secret group-A transient: its name, slug, coordinates (decimal and sexagesimal) and host in no response; a 5xx fails unless skipped with a reason; echoed arguments ignored; a check that the owner does see it | ✅ `test_url_sweep.UrlSweepTests` (5 skips, each with its reason; the 3 on the `explorer` connection checked on the production restore 🧪 ✅) |
+| **URL sweep, logged out** | every URL: a login redirect, a login form, or 401/403/405, except the public pages (landing, login, static survey pages, API root and schema, password reset) | ✅ `test_url_sweep.UrlSweepTests` |
+| Expected failures (part 4) | no open redirect from the login page; search with no terms, an unknown query, `get_rising_transients/<n>` answer cleanly; only `password_change` of Django's auth pages is routed, and it works | `test_url_sweep.PartFourFixesTests` | ✅ |
 | ETL on the production restore | queries run; groups assigned; the checks above pass on that copy | 🧪 ⏳ |

@@ -47,6 +47,7 @@ from django.core import serializers
 import os
 from .data import PhotometryService, SpectraService, ObservingResourceService, TransientService
 from .access import superuser_required, transient_access
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.core.exceptions import PermissionDenied
 from django.views.decorators.http import require_POST
 import json
@@ -97,7 +98,9 @@ def auth_login(request):
         login(request, user)
         
         # Redirect to requested page
-        if next_page:
+        # #86: only a page on this site (an outside `next` would make the login page an open redirect)
+        if next_page and url_has_allowed_host_and_scheme(next_page, allowed_hosts={request.get_host()},
+                                                         require_https=request.is_secure()):
             return HttpResponseRedirect(next_page)
         else:
             return HttpResponseRedirect('/dashboard/')
@@ -525,6 +528,8 @@ def too_requests(request, telescope, pi_name):
         filter(begin_date_valid__lte=nowdate).filter(end_date_valid__gte=nowdate).select_related()
     if pi_name != 'None':
         too_resource = too_resource.filter(principal_investigator__name = pi_name)
+    if not too_resource.exists():  # #86: none of the user's resources (or none at all): a 404, not a 500
+        raise Http404('No observing resource found')
     
     follow_requests = TransientFollowup.objects.filter(too_resource = too_resource[0]).\
         filter(valid_start__lte = too_resource[0].end_date_valid).\
@@ -815,6 +820,8 @@ def observing_night(request, telescope, obs_date, pi_name):
     classical_obs_date = ObservingResourceService.GetAuthorizedClassicalObservingDate_ByUser(request.user).filter(obs_date__startswith = obs_date).filter(resource__telescope__name = telescope.replace('_',' ')).select_related()
     if pi_name != 'None':
         classical_obs_date = classical_obs_date.filter(resource__principal_investigator__name = pi_name)
+    if not classical_obs_date.exists():  # #86: none of the user's resources (or none at all): a 404, not a 500
+        raise Http404('No observing resource found')
     
     #follow_requests = TransientFollowup.objects.filter(classical_resource = classical_obs_date[0].resource).\
     #    filter(valid_start__lte = classical_obs_date[0].obs_date).\
@@ -910,10 +917,13 @@ def yse_observing_night(request, obs_date):
     return render(request, 'YSE_App/yse_observing_night.html', context)
 
 
+@login_required  # #86: it had none
 def download_target_list(request, telescope, obs_date):
 
     # get follow requests for telescope/date
     classical_obs_date = ObservingResourceService.GetAuthorizedClassicalObservingDate_ByUser(request.user).filter(obs_date__startswith = obs_date).filter(resource__telescope__name = telescope.replace('_',' '))
+    if not classical_obs_date.exists():  # #86: none of the user's resources (or none at all): a 404, not a 500
+        raise Http404('No observing resource found')
     follow_requests = visible_followup_rows(request.user, TransientFollowup.objects.filter(classical_resource = classical_obs_date[0].resource).filter(valid_start__lte = classical_obs_date[0].obs_date).filter(valid_stop__gte = classical_obs_date[0].obs_date))
 
     location = EarthLocation.from_geodetic(
@@ -941,10 +951,13 @@ def download_target_list(request, telescope, obs_date):
 
     return response
 
+@login_required  # #86: it had none
 def download_targets_and_finders(request, telescope, obs_date):
 
     # get follow requests for telescope/date
     classical_obs_date = ObservingResourceService.GetAuthorizedClassicalObservingDate_ByUser(request.user).filter(obs_date__startswith = obs_date).filter(resource__telescope__name = telescope.replace('_',' '))
+    if not classical_obs_date.exists():  # #86: none of the user's resources (or none at all): a 404, not a 500
+        raise Http404('No observing resource found')
     follow_requests = visible_followup_rows(request.user, TransientFollowup.objects.filter(classical_resource = classical_obs_date[0].resource).filter(valid_start__lte = classical_obs_date[0].obs_date).filter(valid_stop__gte = classical_obs_date[0].obs_date))
 
     location = EarthLocation.from_geodetic(
@@ -1369,8 +1382,10 @@ def download_bulk_photometry(request, query_title):
         transients = TransientService.filter_query_results(request.user, cursor.fetchall()).order_by('-disc_date')  # names only, narrowed to what the user may see (#86)
         cursor.close()
 
-    elif getattr(yse_python_queries,query_title):
+    elif hasattr(yse_python_queries, query_title):
         transients = TransientService.visible_transients(request.user, getattr(yse_python_queries,query_title)())
+    else:
+        raise Http404('No query named %s' % query_title)  # an expected failure, not a 500
 
     s = BytesIO()
     archive = zipfile.ZipFile(s, 'w', zipfile.ZIP_DEFLATED)
@@ -1628,9 +1643,10 @@ class SearchResultsView(ListView):
     template_name = 'YSE_App/search_results.html'
 
     def get_context_data(self):
-        query = self.request.GET.get('q')
+        query = (self.request.GET.get('q') or '').strip()
 
-        transients = None
+        # no search terms: no results (an expected case, not a 500)
+        transients = None if query else Transient.objects.none()
         # a few use cases
         # if there's a gap or a comma in the middle, assume RA/Dec
         size = 5/3600. # box size
