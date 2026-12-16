@@ -60,6 +60,22 @@ import healpy as hp
 import itertools
 from bokeh.palettes import Dark2_5 as palette
 
+# Light-curve plots colour a band by its disp_color; bands without one take these in turn, in the order
+# the plot meets them (the Modeling tab uses band_colors below)
+BAND_FALLBACK_COLORS = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
+
+
+def band_colors(bands):
+    """{band: colour} for PhotometricBands, in the order given: disp_color, else the next fallback."""
+    colors, count = {}, 0
+    for band in bands:
+        if band.disp_color and band.disp_color != 'None':
+            colors[band] = band.disp_color
+        else:
+            colors[band] = BAND_FALLBACK_COLORS[count % len(BAND_FALLBACK_COLORS)]
+            count += 1
+    return colors
+
 from django.db import connection, reset_queries
 import time
 import functools
@@ -684,7 +700,7 @@ def lightcurveplot_summary(request, transient_id, salt2=False):
     #ax.title.text = "%s"%transient.name
     #colorlist = ['#1f77b4','#ff7f0e','#2ca02c','#d62728',
     #            '#9467bd','#8c564b','#e377c2','#7f7f7f','#bcbd22','#17becf']
-    colorlist = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
+    colorlist = BAND_FALLBACK_COLORS
     count = 0
     allband = np.append(band,upperlimband)
     allbandstr = np.append(bandstr,upperlimbandstr)
@@ -927,7 +943,7 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
     mag_errs_tmp = mag_errs
     mag_errs_tmp[mag_errs == None] = 0.01
 
-    colorlist = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
+    colorlist = BAND_FALLBACK_COLORS
     TOOLTIPS = [
         ('mag','$y'),
         ('band','@band'),
@@ -1270,7 +1286,7 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
         upperlimband = np.append(upperlimband,transient.non_detect_band)
         upperlimbandcolor = np.append(upperlimbandcolor,transient.non_detect_band.disp_color)
         
-    colorlist = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
+    colorlist = BAND_FALLBACK_COLORS
     count = 0
     allband = np.append(band,upperlimband)
     allbandstr = np.append(bandstr,upperlimbandstr)

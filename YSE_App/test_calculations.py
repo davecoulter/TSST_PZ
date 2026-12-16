@@ -1,6 +1,6 @@
-# Tests for #95 part 2: value-added calculation runs. The input document, starting a run (reuse and
-# cache), workers claiming with leases, results, what a viewer sees, the worker endpoints, and two people
-# pressing "run" at once.
+# Tests for #95 parts 2 and 4: value-added calculation runs. The input document, starting a run (reuse and
+# cache), workers claiming with leases, results, what a viewer sees, the worker endpoints, two people
+# pressing "run" at once, and the Modeling tab's views.
 import datetime
 import os
 import shutil
@@ -17,7 +17,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
 from .data import CalculationInputs, CalculationService
-from .models import CalculationRun, DataQuality, Transient, TransientPhotometry
+from .models import CalculationRun, DataQuality, Transient, TransientPhotometry, TransientStatus
 from .test_usable_points import RomanFixture
 
 SELDON = CalculationRun.Calculation.SELDON
@@ -297,6 +297,107 @@ class WorkerEndpointTests(CalculationFixture, TestCase):
 		browser = APIClient()
 		browser.force_login(self.user)
 		self.assertNotIn('calculation', browser.get('/api/', format='json').content.decode().lower())
+
+
+SELDON_WORKER = {'version': {'image': 'stz_inference:test', 'plugins': {'seldon': {
+	'plugin': 'seldon-plugin 1', 'seldon_ref': 'v1.3.0', 'model_config': 'ModularSELDON_test_config',
+	'weights_revision': 'a779d75bf754e60779bb4264b66bda244d805d40'}}}, 'host': 'test'}
+CLASSES = ['CART', 'ILOT', 'KN', 'PISN', 'SLSN', 'SNII', 'SNIIb', 'SNIIn', 'SNIa', 'SNIax', 'SNIb/c', 'TDE']
+SELDON_RESULT = {
+	'class_probs': dict({c: 0.02 for c in CLASSES}, SNIa=0.6, SNIax=0.12, CART=0.08),
+	'redshift': 0.264,
+	'forecast': {'zp': 27.5, 'bands': {'F062': {'mjd': [61316.0, 61321.0, 61326.0], 'flux': [5.0, 12.0, 4.0],
+	                                            'flux_err': [1.0, 1.5, 1.2]}}},
+	'embedding': [0.1, -0.2, 0.3, 0.0, 0.5, -0.4],
+	'points_used': 3,
+	'warnings': ['Too few points for a useful fit (3; SELDON needs at least 1, and works best with 5 or more).'],
+}
+
+
+class ModelingViewTests(CalculationFixture, TestCase):
+
+	def setUp(self):
+		super().setUp()
+		self.client.force_login(self.user)
+		self.start_url = reverse('calculation_start', args=[self.transient.id, SELDON])
+		self.status_url = reverse('calculation_status', args=[self.transient.id, SELDON])
+		self.fragment_url = reverse('modeling_fragment', args=[self.transient.id])
+
+	def fragment(self):
+		response = self.client.get(self.fragment_url)
+		self.assertEqual(response.status_code, 200)
+		return response.content.decode()
+
+	def test_the_views_need_a_login(self):
+		self.client.logout()
+		for response in (self.client.post(self.start_url), self.client.get(self.status_url),
+		                 self.client.get(self.fragment_url)):
+			self.assertEqual(response.status_code, 302)
+		self.assertFalse(CalculationRun.objects.exists())
+
+	def test_pressing_run_starts_one_run_and_status_follows_it(self):
+		first = self.client.post(self.start_url).json()
+		self.assertEqual((first['how'], first['status']), ('created', 'READY'))
+		self.assertEqual(self.client.post(self.start_url).json()['how'], 'active')
+		self.assertEqual(self.client.get(self.status_url).json(), {'active': True, 'status': 'READY'})
+		self.succeed(SELDON_RESULT, worker=SELDON_WORKER)
+		self.assertEqual(self.client.get(self.status_url).json(), {'active': False, 'status': None})
+		self.assertEqual(self.client.post(self.start_url).json()['how'], 'cached')
+
+	def test_bad_requests_answer_cleanly(self):
+		self.assertEqual(self.client.get(self.start_url).status_code, 405)
+		self.assertEqual(self.client.post(reverse('calculation_start', args=[self.transient.id, 'nope'])).status_code, 404)
+		self.assertEqual(self.client.post(reverse('calculation_start', args=[999999, SELDON])).status_code, 404)
+		self.assertEqual(self.client.get(reverse('modeling_fragment', args=[999999])).status_code, 404)
+		empty = self.make_transient('AT2026empty')
+		response = self.client.post(reverse('calculation_start', args=[empty.id, SELDON]))
+		self.assertEqual(response.status_code, 400)
+		self.assertIn('No photometry', response.json()['error'])
+		self.assertIn('No photometry SELDON can use', self.client.get(reverse('modeling_fragment', args=[empty.id])).content.decode())
+
+	def test_before_any_run_the_tab_offers_the_button(self):
+		html = self.fragment()
+		self.assertIn('Run SELDON (beta)', html)
+		self.assertIn('No SELDON result for this transient yet', html)
+		self.assertNotIn('data-active', html)
+
+	def test_an_active_run_is_marked_for_polling(self):
+		self.client.post(self.start_url)
+		html = self.fragment()
+		self.assertIn('data-active="1"', html)
+		self.assertIn('Run ready', html)
+
+	def test_a_result_shows_the_plots_classes_redshift_model_and_warnings(self):
+		self.start()
+		self.succeed(SELDON_RESULT, worker=SELDON_WORKER)
+		html = self.fragment()
+		self.assertIn('Bokeh', html)  # the plots' script
+		self.assertLess(html.index('SNIa'), html.index('SNIax'))  # top classes, most likely first
+		self.assertIn('0.600', html)
+		self.assertIn('0.264', html)
+		self.assertIn('ModularSELDON_test_config @ a779d75, code v1.3.0', html)
+		self.assertIn('Too few points', html)
+		self.assertIn('beta', html)
+		self.assertNotIn('New data since this run', html)
+
+	def test_new_data_and_failures_are_told(self):
+		self.start()
+		self.succeed(SELDON_RESULT, worker=SELDON_WORKER)
+		self.point(day=20, flux=80.0, flux_err=20.0, zp=31.4)
+		self.start()
+		[(claimed, _)] = self.claim()
+		CalculationService.finish(self.worker, claimed.run_id, claimed.lease_token, Status.FAILED, None, 'boom', {})
+		html = self.fragment()
+		self.assertIn('New data since this run', html)
+		self.assertIn('The last run failed: boom', html)
+		self.assertIn('SNIa', html)  # the earlier result is still shown
+
+	def test_the_tab_is_on_the_transient_page(self):
+		for name in ('Following', 'Watch', 'Interesting', 'Ignore'):  # the legacy transient page needs them
+			TransientStatus.objects.get_or_create(name=name, defaults=self.audit)
+		html = self.client.get(reverse('transient_detail', args=[self.transient.slug])).content.decode()
+		self.assertIn('href="#modeling_tab"', html)
+		self.assertIn(self.fragment_url, html)
 
 
 class ConcurrentStartTests(RomanFixture, TransactionTestCase):

@@ -250,3 +250,12 @@ A new **Modeling** tab, next to "Detailed Photometry". It contains the button, t
   - **Forecast:** 100 points per observed band, from 10 days before the first point to 10 after the last, on SELDON's zero point 27.5 (the tab converts it back for display).
   - **Compose:** an `inference` service behind the `inference` profile, so nobody pulls the image until they turn it on. The token defaults to empty in compose (a hard `${VAR:?}` would break every compose command); the runner stops with a clear message instead. `docker-compose.dev.yml` looks stale (old names, MySQL 8.0.25), so it's left alone.
   - **Tests:** 8 in the image (`tests/test_runner.py` with a fake STZ; `tests/test_seldon.py` with the real model). Ruff OK.
+- **2026-12-16 (Jack, via Dave):** the plug-in reproduces his classifications and redshifts exactly, so open question 1 is settled. Known model issues (AT2026amrc comes out "KN 0.999") are the model's, and new weights are a drop-in rebuild.
+- **2026-12-16 (part 4 build):**
+  - **Views:** `calculation_views.py`, three `login_required` views: `modeling_fragment/<id>/`, `modeling/<id>/<calculation>/start/` (POST) and `.../status/`. Unknown transient or calculation 404, GET on start 405, no usable photometry 400 with the reason. The tab shows one section per calculation in `DISPLAYS`, so the next calculation adds a display function.
+  - **The tab loads when first opened,** not with the page, so the transient page gets no extra photometry query. While a run is active the page polls the status view every 3 s, then reloads the fragment.
+  - **Plots with `bokeh.embed.components`,** not `file_html` as the old plots do: the page already has BokehJS 2.4.2, so the fragment carries a script and two divs, and the side panel is a Django template.
+  - **Band colours:** the fallback list is now one constant, `view_utils.BAND_FALLBACK_COLORS`, with `band_colors()` for the tab; the three old plots use the constant. The tab colours the bands of its own points in band-id order, like the detail plot, so colours match unless the detail plot also has magnitude-only bands.
+  - **Radar:** classes in alphabetical order, radius = probability on a fixed 0-1 scale with labelled rings. A flat distribution (few points) draws a small polygon; that's the honest picture.
+  - **Checked on real data:** the fragment for AT2026amqu, amrc and amqt with real SELDON results, in a rolled-back transaction on `YSE_SELDON`, screenshotted with headless Chrome.
+  - **Tests:** 8 in `ModelingViewTests`. Suite 214 OK, ruff OK.
