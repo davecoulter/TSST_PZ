@@ -1,6 +1,70 @@
+import math
+
 from YSE_App.models import *
 from django.db.models import Q
 from YSE_App.models import phot_models
+
+# Flags on a usable point whose flux zero point wasn't stored (#95)
+ZP_DERIVED = 'zp_derived'    # from its own magnitude: zp = mag + 2.5 log10(flux)
+ZP_INFERRED = 'zp_inferred'  # the one zero point the rest of its photometry set and band share
+
+
+def _finite(value):
+    return value is not None and math.isfinite(value)
+
+
+def usable_points(photdata):
+    """Sort photometry points into usable and dropped: the one place these rules live (#95), used by
+    the light-curve plots and the inputs to calculations such as SELDON.
+
+    `photdata` is a TransientPhotData queryset. Returns (usable, dropped):
+      usable:  {id: {'mag_ok': bool, 'flux_ok': bool, 'zp': float or None, 'zp_flag': None,
+                     ZP_DERIVED or ZP_INFERRED}}
+      dropped: [(id, reason)]
+
+    A point is usable if its magnitude or its flux is. A magnitude is usable if it's a finite number.
+    A flux is usable with a finite flux, a flux error above 0, and a zero point: the point's own; else,
+    for a positive flux with a magnitude, derived from that magnitude; else the single zero point that
+    the other points of its photometry set and band share; otherwise the flux isn't usable ("no zero
+    point; fix the data"). Negative fluxes are kept: forced photometry measures them.
+    """
+    rows = list(photdata.values('id', 'flux', 'flux_err', 'flux_zero_point', 'mag', 'photometry_id', 'band_id'))
+
+    # Zero points stored per photometry set and band, for points that have none
+    stored_zps = {}
+    for row in rows:
+        if _finite(row['flux_zero_point']):
+            stored_zps.setdefault((row['photometry_id'], row['band_id']), set()).add(row['flux_zero_point'])
+
+    usable, dropped = {}, []
+    for row in rows:
+        flux, flux_err, mag = row['flux'], row['flux_err'], row['mag']
+        mag_ok = _finite(mag)
+        zp, zp_flag, flux_reason = None, None, None
+
+        if not _finite(flux):
+            flux_reason = 'no flux or magnitude'
+        elif not _finite(flux_err):
+            flux_reason = 'flux without an error'
+        elif flux_err <= 0:
+            flux_reason = 'flux error is not above 0'
+        elif _finite(row['flux_zero_point']):
+            zp = row['flux_zero_point']
+        elif flux > 0 and mag_ok:
+            zp, zp_flag = mag + 2.5*math.log10(flux), ZP_DERIVED
+        else:
+            shared = stored_zps.get((row['photometry_id'], row['band_id']), set())
+            if len(shared) == 1:
+                zp, zp_flag = next(iter(shared)), ZP_INFERRED
+            else:
+                flux_reason = 'no zero point; fix the data'
+        flux_ok = flux_reason is None
+
+        if mag_ok or flux_ok:
+            usable[row['id']] = {'mag_ok': mag_ok, 'flux_ok': flux_ok, 'zp': zp, 'zp_flag': zp_flag}
+        else:
+            dropped.append((row['id'], flux_reason))
+    return usable, dropped
 
 def GetUserGroupQuery(user):
     user_groups = []

@@ -7,8 +7,7 @@ from astropy.time import Time
 import astropy.units as u
 from django import template
 from ..models import *
-from astropy.cosmology import FlatLambdaCDM
-cosmo = FlatLambdaCDM(70,0.3)
+from ..common.utilities import COSMO, is_usable_redshift
 
 register = template.Library()
 
@@ -18,11 +17,13 @@ def tags_list(tags):
 
 @register.filter(name='DL')
 def DL(redshift):
-	return '%.3f'%cosmo.luminosity_distance(redshift).value
+	if not is_usable_redshift(redshift): return '\u2014'
+	return '%.3f'%COSMO.luminosity_distance(redshift).value
 
 @register.filter(name='distmod')
 def distmod(redshift):
-	return '%.3f'%cosmo.distmod(redshift).value
+	if not is_usable_redshift(redshift): return '\u2014'
+	return '%.3f'%COSMO.distmod(redshift).value
 
 @register.filter(name='galcoords')
 def galcoords(coordstring):
