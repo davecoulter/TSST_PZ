@@ -242,4 +242,11 @@ A new **Modeling** tab, next to "Detailed Photometry". It contains the button, t
   - **Settings:** optional `[calculations]` section in `settings.ini`: `JOB_LOGS_DIR` (default `<app>/job_logs`, git-ignored), `LEASE_SECONDS` (600), `MAX_ATTEMPTS` (3).
   - **STZ code version in manifests:** `STZ_VERSION` from the environment, else the commit of the checkout's `.git`, else `unknown`.
   - **Tests:** `test_calculations.py` (26, including two real threads pressing "run" at once). Suite 206 tests OK, ruff OK, `makemigrations --check` clean.
-
+- **2026-12-16 (part 3 build):**
+  - **Image:** `inference/`, Python 3.12-slim, CPU PyTorch 2.7.1, SELDON `v1.3.0` from git, one weights config at a pinned Hugging Face revision (build arguments), 2.6 GB on arm64. `requirements.txt` pinned from `pip freeze` in the image.
+  - **No filter mapping needed:** the model's own band list already has the 8 Roman WFI filters (`f062`…`f213`), plus LSST, DES, PS1 and ZTF. The plug-in looks bands up lower-cased; unknown bands are skipped and listed in the manifest.
+  - **SELDON downloads its filter curves (sncosmo) on every load.** The Dockerfile loads the model once at build, so they're in the image: the tests pass with the network off.
+  - **Same numbers as the notebook path:** AT2026amqu (86 points) gives SNIa 0.286, z 0.264, as in the exploration. About 0.2 s per light curve after a 5 s load; a result is about 23 KB of JSON. AT2026amqt (2 points) runs with the few-points warning.
+  - **Forecast:** 100 points per observed band, from 10 days before the first point to 10 after the last, on SELDON's zero point 27.5 (the tab converts it back for display).
+  - **Compose:** an `inference` service behind the `inference` profile, so nobody pulls the image until they turn it on. The token defaults to empty in compose (a hard `${VAR:?}` would break every compose command); the runner stops with a clear message instead. `docker-compose.dev.yml` looks stale (old names, MySQL 8.0.25), so it's left alone.
+  - **Tests:** 8 in the image (`tests/test_runner.py` with a fake STZ; `tests/test_seldon.py` with the real model). Ruff OK.

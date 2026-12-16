@@ -1,0 +1,28 @@
+# The inference worker's top-level dependencies (#95). requirements.txt pins what these resolved to;
+# regenerate it inside the image (pip freeze) when changing this file. PyTorch (CPU build) and SELDON
+# itself are installed separately in the Dockerfile.
+#
+# SELDON's conda environment (collab_scratch/SELDON_environment.yaml), minus GPU packages and the
+# astroconda channel:
+lightning
+pytorch-lightning>=2
+hydra-core
+omegaconf
+pandas
+numpy
+scipy
+scikit-learn
+matplotlib
+seaborn
+pyarrow
+h5py
+tensorboard
+umap-learn
+sncosmo
+torch_optimizer
+torchode
+safetensors
+# the worker itself
+requests
+huggingface_hub
+pytest

@@ -70,6 +70,23 @@ services:
       restart: unless-stopped
       networks:
         - tsst_net
+    # The inference worker (#95): claims calculation runs (SELDON) from web and posts the results back.
+    # Off unless turned on: COMPOSE_PROFILES=inference in .env (or docker compose --profile inference up).
+    # Needs STZ_WORKER_TOKEN in .env: the API token of the inference-worker account (inference/README.md).
+    inference:
+      container_name: tsstpz_inference_container
+      image: "ghcr.io/davecoulter/stz_inference:${INFERENCE_TAG:-latest}"
+      profiles: ["inference"]
+      environment:
+        STZ_URL: http://web:8000
+        STZ_WORKER_TOKEN: ${STZ_WORKER_TOKEN:-}
+        INFERENCE_CALCULATIONS: seldon
+        INFERENCE_IMAGE: "ghcr.io/davecoulter/stz_inference:${INFERENCE_TAG:-latest}"
+      depends_on:
+        - web
+      restart: unless-stopped
+      networks:
+        - tsst_net
 networks:
   tsst_net:
     name: tsst_net
