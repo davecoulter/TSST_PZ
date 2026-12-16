@@ -183,16 +183,16 @@ A new **Modeling** tab, next to "Detailed Photometry". It contains the button, t
 - Token auth for workers is recorded on #17 (comment of 2026-12-16).
 
 ## Acceptance criteria
-- [ ] A logged-in user presses "Run SELDON (beta)" on a Roman transient in the local stack. Within a minute the Modeling tab shows the forecast over the photometry, the radar, the top 3 classes and the redshift.
-- [ ] Pressing again with unchanged data creates no new run. Two users pressing at once share one run.
-- [ ] Adding a photometry point shows the earlier run with "New data since this run: re-run". A run built on a point the viewer can't see is not shown to them.
-- [ ] Stopping the worker mid-run, then restarting it, finishes the run (the lease expires and it is re-claimed). After 3 failed attempts the run is `FAILED` with a message.
-- [ ] The worker endpoints refuse anonymous users (401) and logged-in users without `work_calculations` (403). They don't appear under `/api/`.
-- [ ] Each run has `<run_id>.input.json` and `<run_id>.manifest.json` in `job_logs/`, and re-running the input through the same image reproduces the result's structure.
-- [ ] `lightcurveplot_detail` renders for every Roman transient (no 500). The usable-points rules have unit tests for each case.
-- [ ] `ruff check .` passes, and `ruff.toml`'s per-file-ignores did not grow.
+- [x] A logged-in user presses "Run SELDON (beta)" on a Roman transient in the local stack. Within a minute the Modeling tab shows the forecast over the photometry, the radar, the top 3 classes and the redshift.
+- [x] Pressing again with unchanged data creates no new run. Two users pressing at once share one run.
+- [x] Adding a photometry point shows the earlier run with "New data since this run: re-run". A run built on a point the viewer can't see is not shown to them.
+- [x] Stopping the worker mid-run, then restarting it, finishes the run (the lease expires and it is re-claimed). After 3 failed attempts the run is `FAILED` with a message.
+- [x] The worker endpoints refuse anonymous users (401) and logged-in users without `work_calculations` (403). They don't appear under `/api/`.
+- [x] Each run has `<run_id>.input.json` and `<run_id>.manifest.json` in `job_logs/`, and re-running the input through the same image reproduces the result's structure.
+- [x] `lightcurveplot_detail` renders for every Roman transient (no 500). The usable-points rules have unit tests for each case.
+- [x] `ruff check .` passes, and `ruff.toml`'s per-file-ignores did not grow.
 - [ ] The `inference` image is pushed to ghcr, runs from `docker/docker-compose.yml`, and is deployed to production with the release.
-- [ ] The migration ships in the PR. The PR states that runs are not exposed in the public API.
+- [x] The migration ships in the PR. The PR states that runs are not exposed in the public API.
 
 ## Verification
 - Unit tests (`YSE_App/test_calculations.py`, `--settings=YSE_PZ.local_test_settings`):
@@ -213,6 +213,22 @@ A new **Modeling** tab, next to "Detailed Photometry". It contains the button, t
 
 ## Open questions
 1. Whether `class_map` and the forecast call in v1.3.0 match Jack's notebook exactly. Confirm with Jack while building the plug-in.
+
+## Deploy
+Production, after the PR merges. Image: `ghcr.io/davecoulter/stz_inference:seldon-v1.3.0-v5-a779d75` (amd64 and arm64, public).
+1. On the server: `git pull` on `master`, then back up the database.
+2. `docker compose exec web python3 manage.py migrate` (Dave). It applies `0016_calculationrun`: the table, the `work_calculations` permission and the "Calculation Workers" group.
+3. The worker's account, with no password at all:
+   ```bash
+   docker compose exec web python3 manage.py shell -c "from django.contrib.auth.models import User, Group; u, _ = User.objects.get_or_create(username='inference-worker'); u.set_unusable_password(); u.is_staff = False; u.save(); u.groups.add(Group.objects.get(name='Calculation Workers'))"
+   ```
+   Then, in the admin, **Auth Token → Tokens → Add token** for `inference-worker`.
+4. `docker/.env`: `COMPOSE_PROFILES=inference`, `INFERENCE_TAG=seldon-v1.3.0-v5-a779d75`, `STZ_WORKER_TOKEN=<the key>`.
+5. `docker compose pull inference && docker compose up -d`. **`web` restarts too,** because it reads `.env` and `.env` changed: a few seconds' blip.
+6. Check: `docker compose logs inference` ends with "serving seldon from http://web:8000". Run SELDON on one Roman transient from its Modeling tab, and look at its manifest under `job_logs/seldon/<date>/`.
+7. Optional: a `[calculations]` section in `settings.ini` to put `job_logs/` elsewhere (docker/README.md, section 7).
+
+**To turn it off:** remove `inference` from `COMPOSE_PROFILES` and `docker compose stop inference`. The tab still works; new runs stay "ready" until a worker comes back.
 
 ## Log
 - **2026-12-14:** Issue #95 opened. The branch is from `master`. #86 is paused until this ships. Prod restored locally into the `YSE_SELDON` schema; one folder, switching schemas through `DATABASE_NAME` in `settings.ini`.
@@ -259,3 +275,9 @@ A new **Modeling** tab, next to "Detailed Photometry". It contains the button, t
   - **Radar:** classes in alphabetical order, radius = probability on a fixed 0-1 scale with labelled rings. A flat distribution (few points) draws a small polygon; that's the honest picture.
   - **Checked on real data:** the fragment for AT2026amqu, amrc and amqt with real SELDON results, in a rolled-back transaction on `YSE_SELDON`, screenshotted with headless Chrome.
   - **Tests:** 8 in `ModelingViewTests`. Suite 214 OK, ruff OK.
+- **2026-12-16 (part 5, local end to end on `YSE_SELDON`):**
+  - Worker account created in the admin (Django 4.0's add-user form needs a password: a random one, thrown away; production uses `set_unusable_password` from the shell, see Deploy). Token added under Auth Token → Tokens.
+  - Pressing **Run SELDON (beta)** on AT2026amqu: result in 6.3 s, mostly the worker's idle poll. Then runs queued as Dave on all 13 Roman transients: all `SUCCESSFUL`, 26 provenance files. One run was claimed by a fake worker that never posted, with its lease pushed into the past: the real worker re-claimed it and finished it on attempt 2.
+  - Model output, for Jack: 7 of 13 come out KN, 4 of them at 0.94-1.0. A known model issue, not a framework one.
+  - **Changing `docker/.env` recreates `web`,** since `web` reads it too. Noted in Deploy.
+  - Docs: `docker/README.md` section 7 (the worker), the `.env` variables, and the test-database name pin for a schema other than `YSE`.
