@@ -19,6 +19,8 @@ docker/old/*
 
 database/*
 database_logs/*
+# value-added calculation inputs and manifests (#95)
+job_logs/
 *.bak
 *.DS_Store
 

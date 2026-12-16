@@ -254,6 +254,12 @@ _tns_section = 'tns_' + TNS_TARGET
 TNS_BASE_URL = config.get(_tns_section, 'base_url', fallback='').strip()
 TNS_API_KEYS = ({name.strip(): value.strip() for name, value in config.items(_tns_section) if name != 'base_url'}
                 if config.has_section(_tns_section) else {})
+# Value-added calculations (#95). Each run's input and provenance files go under JOB_LOGS_DIR, in
+# <calculation>/<YYYY-MM-DD>/ folders; deployments mount it as a volume. A worker's lease on a run lasts
+# CALCULATION_LEASE_SECONDS; a run whose lease expires CALCULATION_MAX_ATTEMPTS times fails.
+JOB_LOGS_DIR = config.get('calculations', 'JOB_LOGS_DIR', fallback=os.path.join(BASE_DIR, 'job_logs'))
+CALCULATION_LEASE_SECONDS = config.getint('calculations', 'LEASE_SECONDS', fallback=600)
+CALCULATION_MAX_ATTEMPTS = config.getint('calculations', 'MAX_ATTEMPTS', fallback=3)
 REDYSEFILTER = config.get('yse','red_yse_filter')
 ghost_path = config.get('main','ghost_path')
 

@@ -61,12 +61,12 @@ This ships **before** #86 (group visibility). When #86 lands, runs follow the tr
 | `input_fingerprint` | `CharField(64)`, indexed | SHA-256 of the canonical input document (below). |
 | `version` | `CharField`, blank | What produced it, as the worker reports: plug-in version, SELDON code tag, model config folder, weights revision, image tag. Filled on claim. |
 | `batch` | `UUIDField`, null, indexed | Groups runs queued together (later). |
-| `requested_by` | FK `User`, `SET_NULL` | |
-| `lease_until` | `DateTimeField`, null | Set on claim. |
+| `input_point_ids` | `JSONField` | The `TransientPhotData` ids the input used, for the viewer check in "Visibility" without reading files. |
+| `lease_until`, `lease_token` | `DateTimeField`, `UUIDField`, null | Set on claim. A result must carry the current token. |
 | `attempts` | `PositiveSmallIntegerField` | Incremented on each claim. Capped at 3. |
 | `message` | `TextField`, blank | Error or skip reason, shown on the page. |
 | `result` | `JSONField`, null | Unstructured while the team iterates with Jack. |
-| `created`, `started`, `finished` | `DateTimeField` | |
+| `started`, `finished` | `DateTimeField` | `BaseModel` adds `created_by` (the requester), `created_date`, `modified_by` (ends as the worker) and `modified_date`. |
 
 Native options used: `TextChoices`, `JSONField` (Django 4.0 on MySQL 8), `select_for_update(skip_locked=True)`, groups and permissions for the worker role, DRF `TokenAuthentication` (`rest_framework.authtoken` is already installed), and the admin for inspection and deletion.
 
@@ -234,4 +234,12 @@ A new **Modeling** tab, next to "Detailed Photometry". It contains the button, t
   - **After:** all three plots render for all 337 transients. 180 unit tests pass (16 new in `test_usable_points.py`). Ruff passes.
   - **Colours (Jack's question):** plots use each band's `disp_color`/`disp_symbol`, else cycle an 8-colour fallback in the order bands appear. None of the WFI or NIRCam bands have one set, so a Roman band's colour changes from transient to transient. Proposed fix, a data step: set `disp_color` for the 8 WFI bands in the admin.
   - **Found, not fixed:** the flux plot draws each point's flux in its own units, so instruments with different zero points (31.4, 23.9, −6.1) share one axis meaninglessly.
+- **2026-12-16 (part 2 build):**
+  - **Model:** `CalculationRun(BaseModel)`, so `created_by` is the requester and no separate `requested_by` is needed. Two fields beyond the plan: `input_point_ids` (the viewer check reads the row, not the input file) and `lease_token` (a fresh UUID per claim, so a worker whose lease expired and was re-claimed can't post over the new holder). `version` is the worker's version dict as canonical JSON. Migration `0016_calculationrun` also creates `work_calculations` and "Calculation Workers".
+  - **Reuse needs the same input:** `start` reuses an active run only if its fingerprint matches the requester's input, so a user who sees different data gets their own run.
+  - **Inputs:** points with any data-quality flag (bad data, superseded re-posts) are left out. Magnitude-only points are listed in `dropped` ("magnitude only (no flux)"); converting them to fluxes can come later. The fingerprint covers the points only, not the redshift.
+  - **Endpoints:** a browser session isn't accepted at `/worker/` at all (401), only a token; a token without the permission gets 403. Bad bodies get 400, an unknown run 404, a lost lease 409.
+  - **Settings:** optional `[calculations]` section in `settings.ini`: `JOB_LOGS_DIR` (default `<app>/job_logs`, git-ignored), `LEASE_SECONDS` (600), `MAX_ATTEMPTS` (3).
+  - **STZ code version in manifests:** `STZ_VERSION` from the environment, else the commit of the checkout's `.git`, else `unknown`.
+  - **Tests:** `test_calculations.py` (26, including two real threads pressing "run" at once). Suite 206 tests OK, ruff OK, `makemigrations --check` clean.
 
