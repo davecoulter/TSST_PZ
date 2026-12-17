@@ -1,6 +1,6 @@
 # Running TSST_PZ locally (Docker)
 
-The stack is three containers under the compose project `tsstpz`: `web` (Django), `yse_db` (MySQL) and `yse_nginx` (serves the app on port 80 plus `/static/`).
+The stack is three containers under the compose project `tsstpz`: `web` (Django), `yse_db` (MySQL) and `yse_nginx` (serves the app on port 80 plus `/static/`). A fourth, `inference`, is optional: it runs value-added calculations such as SELDON (section 7).
 
 ## 1. Configure `docker/.env`
 
@@ -17,6 +17,10 @@ The stack is three containers under the compose project `tsstpz`: `web` (Django)
 | `LOCAL_WEB_PORT` | Host port for Django directly (default 8001) |
 | `LOCAL_DB_PORT` | Host port for MySQL (default 53306) |
 | `LOCAL_DEBUG_PORT` | Host port for the debugger (default 5678) |
+| `VOL_JOB_LOGS` | Host folder for calculation runs' input and manifest files (section 7; default `../job_logs`, the repo root) |
+| `COMPOSE_PROFILES` | Optional. `inference` turns on the inference worker (section 7) |
+| `INFERENCE_TAG` | The inference image's tag (default `latest`) |
+| `STZ_WORKER_TOKEN` | The inference worker's API token (section 7) |
 
 Pick ports that don't collide with other projects on your machine.
 
@@ -107,11 +111,38 @@ It gives access to the temporary test database only, and your real data is not t
    from YSE_PZ.settings import *  # noqa
    DATABASES['default'] = dict(DATABASES['default'], USER='local_test_account', PASSWORD='<its password>')  # noqa: F405
    ```
+
+   If `settings.ini` points at a schema other than `YSE` (say, a restore called `YSE_SELDON`), Django names the test database `test_YSE_SELDON`, which this account can't create. Pin the name:
+
+   ```python
+   DATABASES['default']['TEST'] = {'NAME': 'test_YSE'}  # noqa: F405
+   ```
 3. Run the tests with it:
 
    ```bash
    docker compose exec web python3 manage.py test YSE_App --settings=YSE_PZ.local_test_settings
    ```
+
+## 7. The inference worker (value-added calculations)
+
+The `inference` container runs calculations on transients, SELDON first (#95): someone presses **Run** on a transient's **Modeling** tab, STZ queues a run, and the worker claims it, runs the model and posts the result back over HTTP. The worker never touches the database. Its code, image and plug-ins are in `inference/`; see `inference/README.md`.
+
+1. **Its STZ account**, once per database. In the admin, create a user `inference-worker` and add it to the group **Calculation Workers**. Don't make it staff, and don't give it a usable password. Then, under **Auth Token → Tokens**, add a token for it.
+2. **`docker/.env`:** `COMPOSE_PROFILES=inference`, `STZ_WORKER_TOKEN=<the token's key>`, and `INFERENCE_TAG=<image tag>`.
+3. **Start it:** `docker compose up -d inference`, and follow it with `docker compose logs -f inference`.
+
+To try a locally built image, tag it under the name compose expects: `docker tag stz_inference:dev ghcr.io/davecoulter/stz_inference:dev`, then set `INFERENCE_TAG=dev`.
+
+STZ (`web`, not the worker) writes each run's `<run_id>.input.json` and `<run_id>.manifest.json` under `<calculation>/<date>/` in the host folder `VOL_JOB_LOGS`, mounted in `web` at `/app/job_logs`. The default is `job_logs/` in the repo root (git-ignored). Create the folder before starting the stack, writable by `WEB_UID`/`WEB_GID`: a folder Docker creates is owned by root. The `[calculations]` section of `settings.ini` (all optional, defaults shown) holds the in-container path and the lease and retry settings:
+
+```ini
+[calculations]
+JOB_LOGS_DIR = /app/job_logs
+LEASE_SECONDS = 600
+MAX_ATTEMPTS = 3
+```
+
+Runs are listed (read-only) in the admin under **Calculation runs**. Deleting one there hides its result from everyone.
 
 ## Changing dependencies
 

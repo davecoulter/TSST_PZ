@@ -35,7 +35,7 @@ import calendar
 from astropy.table import Table
 import sncosmo
 from .common.bandpassdict import bandpassdict
-from .common.utilities import date_to_mjd
+from .common.utilities import date_to_mjd, usable_redshift, absolute_mag_offset
 import time
 import random
 import django
@@ -47,9 +47,7 @@ from astropy.utils import iers
 # unbounded network call in the request path, which could hang a worker.
 iers.conf.auto_download = False
 iers.conf.remote_timeout = 10
-from astropy.cosmology import FlatLambdaCDM
 from bokeh.models import Legend
-cosmo = FlatLambdaCDM(70,0.3)
 
 import matplotlib
 import matplotlib.pyplot as plt
@@ -61,6 +59,22 @@ from matplotlib import rcParams
 import healpy as hp
 import itertools
 from bokeh.palettes import Dark2_5 as palette
+
+# Light-curve plots colour a band by its disp_color; bands without one take these in turn, in the order
+# the plot meets them (the Modeling tab uses band_colors below)
+BAND_FALLBACK_COLORS = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
+
+
+def band_colors(bands):
+    """{band: colour} for PhotometricBands, in the order given: disp_color, else the next fallback."""
+    colors, count = {}, 0
+    for band in bands:
+        if band.disp_color and band.disp_color != 'None':
+            colors[band] = band.disp_color
+        else:
+            colors[band] = BAND_FALLBACK_COLORS[count % len(BAND_FALLBACK_COLORS)]
+            count += 1
+    return colors
 
 from django.db import connection, reset_queries
 import time
@@ -596,6 +610,8 @@ def lightcurveplot_summary(request, transient_id, salt2=False):
     photdata = get_all_phot_for_transient(request.user, transient_id).all().select_related(
         'created_by', 'modified_by', 'band', 'unit',
         'photometry','band__instrument','band__instrument__telescope')
+    usable, _dropped = PhotometryService.usable_points(photdata)  # the shared rules (#95)
+    photdata = photdata.filter(id__in=list(usable))
 
     if not photdata:
         return django.http.HttpResponse('')
@@ -650,10 +666,10 @@ def lightcurveplot_summary(request, transient_id, salt2=False):
                     if 'bessell' in bandpassdict[str(p.band)]: zpsys = np.append(zpsys,'Vega')
                     else: zpsys = np.append(zpsys,'AB')
                 
-        elif p.flux and p.flux_zero_point and p.flux + 3*p.flux_err > 0:
+        elif p.flux and usable[p.id]['flux_ok'] and p.flux + 3*p.flux_err > 0:
             upperlimmjd = np.append(upperlimmjd,[dbmjd])
             upperlimdate = np.append(upperlimdate,[p.obs_date.strftime('%m/%d/%Y')])
-            upperlimmag = np.append(upperlimmag,[-2.5*np.log10(p.flux + 3*p.flux_err) + p.flux_zero_point])
+            upperlimmag = np.append(upperlimmag,[-2.5*np.log10(p.flux + 3*p.flux_err) + usable[p.id]['zp']])
             upperlimbandstr = np.append(upperlimbandstr,str(p.band))
             upperlimband = np.append(upperlimband,p.band)
             upperlimbandcolor = np.append(upperlimbandcolor,p.band.disp_color)
@@ -684,7 +700,7 @@ def lightcurveplot_summary(request, transient_id, salt2=False):
     #ax.title.text = "%s"%transient.name
     #colorlist = ['#1f77b4','#ff7f0e','#2ca02c','#d62728',
     #            '#9467bd','#8c564b','#e377c2','#7f7f7f','#bcbd22','#17becf']
-    colorlist = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
+    colorlist = BAND_FALLBACK_COLORS
     count = 0
     allband = np.append(band,upperlimband)
     allbandstr = np.append(bandstr,upperlimbandstr)
@@ -750,27 +766,31 @@ def lightcurveplot_summary(request, transient_id, salt2=False):
     ax.xaxis.axis_label = 'MJD'
     ax.yaxis.axis_label = 'Mag'
 
+    # nothing to draw is an empty plot, not a 500; with no detections (e.g. only S/N < 3 points) the
+    # axes span the limits
+    mag_range = _mag_axis_range(mag, mjd, upperlimmag, upperlimmjd, after=limmjd)
+    if mag_range is None:
+        return django.http.HttpResponse('')
+    span_mjd = mjd if len(mjd) else upperlimmjd
+    ax.y_range = Range1d(*mag_range)
     if limmjd:
-        ax.x_range = Range1d(limmjd,np.max(mjd)+10)
-        ax.y_range = Range1d(np.max(np.append(mag[mjd > limmjd],upperlimmag[upperlimmjd > limmjd]))+0.25,
-                             np.min(mag[mjd > limmjd])-0.5)
-        ax.extra_x_ranges = {"dateax": Range1d(limmjd,np.max(mjd)+10)}
+        ax.x_range = Range1d(limmjd,np.max(span_mjd)+10)
+        ax.extra_x_ranges = {"dateax": Range1d(limmjd,np.max(span_mjd)+10)}
         ax.add_layout(LinearAxis(x_range_name="dateax"), 'above')
         
     else:
-        ax.x_range=Range1d(np.min(mjd)-10,np.max(mjd)+10)
-        ax.y_range=Range1d(np.max(np.append(mag,upperlimmag))+0.25,np.min(mag)-0.5)
-        ax.extra_x_ranges = {"dateax": Range1d(np.min(mjd)-10,np.max(mjd)+10)}
+        ax.x_range=Range1d(np.min(span_mjd)-10,np.max(span_mjd)+10)
+        ax.extra_x_ranges = {"dateax": Range1d(np.min(span_mjd)-10,np.max(span_mjd)+10)}
         ax.add_layout(LinearAxis(x_range_name="dateax"), 'above')
         #ax.legend()
     ax.plot_height = 400
     ax.plot_width = 500
 
     majorticks = []; overridedict = {}
-    mjdrange = range(int(np.min(mjd)-100),int(np.max(mjd)+100))
+    mjdrange = range(int(np.min(span_mjd)-100),int(np.max(span_mjd)+100))
     times = Time(mjdrange,format='mjd')
-    if (not limmjd and np.max(mjd)+10 - (np.min(mjd)-10) > 300) or \
-       (limmjd and np.max(mjd)+10 - limmjd > 300):
+    if (not limmjd and np.max(span_mjd)+10 - (np.min(span_mjd)-10) > 300) or \
+       (limmjd and np.max(span_mjd)+10 - limmjd > 300):
         count = 0
         for m,t in zip(mjdrange,times):
             tm_list = t.iso.split()[0].split('-')
@@ -849,6 +869,24 @@ def lightcurveplot_summary(request, transient_id, salt2=False):
     return HttpResponse(g.replace('width: 90%','width: 100%'))
 
 
+def _mag_axis_range(mags, mjds, upperlimmag, upperlimmjd, after=None):
+    """(faint end, bright end) of a magnitude axis: from the detections and limits after `after` if any,
+    else from all of them; None if there's nothing to draw."""
+    mags = np.asarray(mags, dtype=object)
+    have = mags != None
+    det_mjds, dets = np.asarray(mjds)[have], mags[have].astype(float)
+    lims, lim_mjds = np.asarray(upperlimmag, dtype=float), np.asarray(upperlimmjd, dtype=float)
+    windows = [(det_mjds > after, lim_mjds > after)] if after is not None else []
+    windows.append((np.ones(len(dets), bool), np.ones(len(lims), bool)))
+    for det_in, lim_in in windows:
+        d, l = dets[det_in], lims[lim_in]
+        d, l = d[np.isfinite(d)], l[np.isfinite(l)]
+        if len(d) or len(l):
+            faint = np.max(np.append(d, l)) + 0.25
+            bright = (np.min(d) if len(d) else np.min(l)) - 0.5
+            return faint, bright
+    return None
+
 def lightcurveplot_detail(request, transient_id, salt2=False):
     import time
     # ?compact=1 (the candidate page): wider than tall, bigger points; the default is unchanged
@@ -858,7 +896,11 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
     transient = Transient.objects.get(pk=transient_id)
     photdata = get_all_phot_for_transient(request.user, transient_id).all().select_related(
         'created_by', 'modified_by', 'band', 'unit', 'photometry',
-        'band__instrument','band__instrument__telescope').order_by('-modified_date')
+        'band__instrument','band__instrument__telescope')
+    # only points the shared rules can use (#95); the arrays below come from separate queries, so the
+    # order must be deterministic for them to line up ('id' breaks ties in modified_date)
+    usable, _dropped = PhotometryService.usable_points(photdata)
+    photdata = photdata.filter(id__in=list(usable)).order_by('-modified_date', 'id')
     if not photdata:
         return django.http.HttpResponse('')
     
@@ -874,11 +916,18 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
     salt2bandpasses = np.array(bandpassdict.keys())
 
     tstart = time.time()
-    fluxes = np.array(photdata.values_list('flux',flat=True))
-    flux_errs = np.array(photdata.values_list('flux_err',flat=True))
-    flux_zpts = np.array(photdata.values_list('flux_zero_point',flat=True))
-    flux_zpts[flux_zpts == None] = 27.5
-    mags = np.array(photdata.values_list('mag',flat=True))
+    # object arrays, so an unusable value can be None (a float array would turn it into NaN)
+    point_ids = list(photdata.values_list('id',flat=True))
+    flux_ok = np.array([usable[i]['flux_ok'] for i in point_ids])
+    mag_ok = np.array([usable[i]['mag_ok'] for i in point_ids])
+    fluxes = np.array(list(photdata.values_list('flux',flat=True)), dtype=object)
+    flux_errs = np.array(list(photdata.values_list('flux_err',flat=True)), dtype=object)
+    fluxes[~flux_ok] = None
+    flux_errs[~flux_ok] = None
+    # the zero point the rules settled on: stored, derived or inferred (no more assuming 27.5)
+    flux_zpts = np.array([usable[i]['zp'] for i in point_ids], dtype=object)
+    mags = np.array(list(photdata.values_list('mag',flat=True)), dtype=object)
+    mags[~mag_ok] = None
     mag_errs = np.array(photdata.values_list('mag_err',flat=True))
     disc_points = np.array(photdata.values_list('discovery_point',flat=True))
     obs_dates = np.array(photdata.values_list('obs_date',flat=True))
@@ -894,7 +943,7 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
     mag_errs_tmp = mag_errs
     mag_errs_tmp[mag_errs == None] = 0.01
 
-    colorlist = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
+    colorlist = BAND_FALLBACK_COLORS
     TOOLTIPS = [
         ('mag','$y'),
         ('band','@band'),
@@ -940,13 +989,21 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
 
         iPlot = (band_name == bn) & (instrument_name == inn) & (mags != None) & \
                 (mag_errs != None) & ((mag_errs_tmp <= 0.36) | (fluxes == None) | (flux_errs == None))
-        iPlotUlimFlux = (band_name == bn) & (instrument_name == inn) & (fluxes != None) & (flux_errs != None) & (flux_errs != 0)
-        iPlotUlimFlux2 = fluxes[iPlotUlimFlux]/flux_errs[iPlotUlimFlux] < 3
-        mags_ulim = -2.5*np.log10((fluxes[iPlotUlimFlux][iPlotUlimFlux2] + \
-            3*flux_errs[iPlotUlimFlux][iPlotUlimFlux2]).astype(float)) + flux_zpts[iPlotUlimFlux][iPlotUlimFlux2]
-        iPlotUlimFlux3 = mags_ulim == mags_ulim
-        upperlimmag = np.append(upperlimmag,mags_ulim[iPlotUlimFlux3])
-        upperlimmjd = np.append(upperlimmjd,mjds[iPlotUlimFlux][iPlotUlimFlux2][iPlotUlimFlux3].tolist())
+        iPlotUlimFlux = (band_name == bn) & (instrument_name == inn) & flux_ok
+        iPlotUlimFlux2 = (fluxes[iPlotUlimFlux]/flux_errs[iPlotUlimFlux] < 3).astype(bool)
+        with np.errstate(divide='ignore', invalid='ignore'):  # flux + 3 err <= 0 has no limit
+            mags_ulim = (-2.5*np.log10((fluxes[iPlotUlimFlux][iPlotUlimFlux2] + \
+                3*flux_errs[iPlotUlimFlux][iPlotUlimFlux2]).astype(float)) + \
+                flux_zpts[iPlotUlimFlux][iPlotUlimFlux2]).astype(float)
+        # finite limits only, here and in the plotted source: Bokeh refuses NaN and infinity
+        iPlotUlimFlux3 = np.isfinite(mags_ulim)
+        mags_ulim = mags_ulim[iPlotUlimFlux3]
+        ulim_mjds = mjds[iPlotUlimFlux][iPlotUlimFlux2][iPlotUlimFlux3]
+        ulim_dates = obs_dates_str[iPlotUlimFlux][iPlotUlimFlux2][iPlotUlimFlux3]
+        ulim_dq = data_quality[iPlotUlimFlux][iPlotUlimFlux2][iPlotUlimFlux3]
+        ulim_magsys = mag_sys[iPlotUlimFlux][iPlotUlimFlux2][iPlotUlimFlux3]
+        upperlimmag = np.append(upperlimmag,mags_ulim)
+        upperlimmjd = np.append(upperlimmjd,ulim_mjds.tolist())
         
         
         source = ColumnDataSource(data=dict(x=mjds[iPlot].tolist(),
@@ -962,12 +1019,12 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
                              tooltips=TOOLTIPS,toggleable=False)
         ax.add_tools(g1_hover)
 
-        source = ColumnDataSource(data=dict(x=mjds[iPlotUlimFlux][iPlotUlimFlux2].tolist(),
-                                            y=mags_ulim.tolist(), #[iPlotUlim].tolist(),
-                                            date=obs_dates_str[iPlotUlimFlux][iPlotUlimFlux2].tolist(),
-                                            data_quality=data_quality[iPlotUlimFlux][iPlotUlimFlux2].tolist(),
-                                            magsys=mag_sys[iPlotUlimFlux][iPlotUlimFlux2].tolist(),
-                                            band=['%s - %s'%(inn,bn)]*len(mjds[iPlotUlimFlux][iPlotUlimFlux2].tolist())))
+        source = ColumnDataSource(data=dict(x=ulim_mjds.tolist(),
+                                            y=mags_ulim.tolist(),
+                                            date=ulim_dates.tolist(),
+                                            data_quality=ulim_dq.tolist(),
+                                            magsys=ulim_magsys.tolist(),
+                                            band=['%s - %s'%(inn,bn)]*len(ulim_mjds)))
 
         p = ax.inverted_triangle('x','y',source=source,
                                  color=color,size=9 if compact else 5,muted_alpha=0.2)
@@ -1001,8 +1058,7 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
         limmjd = np.min(mjds[disc_points == 1])-30
         ax.x_range=Range1d(limmjd,np.max(mjds)+10)
         ax.extra_x_ranges = {"dateax": Range1d(limmjd,np.max(mjds)+10)}
-        ax.y_range = Range1d(np.max(np.append(mags[mags != None][mjds[mags != None] > limmjd],upperlimmag[upperlimmjd > limmjd]))+0.25,
-                             np.min(mags[mags != None][mjds[mags != None] > limmjd])-0.5)
+        mag_range = _mag_axis_range(mags, mjds, upperlimmag, upperlimmjd, after=limmjd)
     else:
         if transient.disc_date is not None:
             minmjd = np.max([np.min(mjds)-10,date_to_mjd(transient.disc_date)-30])
@@ -1010,7 +1066,10 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
             minmjd = np.min(mjds)-10
         ax.x_range=Range1d(minmjd,np.max(mjds)+10)
         ax.extra_x_ranges = {"dateax": Range1d(minmjd,np.max(mjds)+10)}
-        ax.y_range=Range1d(np.max(np.append(mags[mags != None],upperlimmag))+0.25,np.min(mags[mags != None])-0.5)
+        mag_range = _mag_axis_range(mags, mjds, upperlimmag, upperlimmjd)
+    if mag_range is None:  # no magnitude or limit to draw (e.g. only high-S/N fluxes without mags)
+        return django.http.HttpResponse('')
+    ax.y_range = Range1d(*mag_range)
         
     #ax.y_range=Range1d(np.max(mags[mags != None])+0.25,np.min(mags[mags != None])-0.5)
     if compact:
@@ -1051,14 +1110,11 @@ def lightcurveplot_detail(request, transient_id, salt2=False):
     ax.xaxis[0].ticker = majorticks
     ax.xaxis[0].major_label_overrides = overridedict
 
-    # add absolute mag axis
-    if transient.redshift: z = transient.redshift
-    elif transient.host and transient.host.redshift: z = transient.host.redshift
-    elif transient.host and transient.host.photo_z: z = transient.host.photo_z
-    else: z = None
+    # add absolute mag axis: M = m - (mu - 2.5 log10(1+z)); a sentinel redshift (#71) gets no axis
+    z = usable_redshift(transient)
     if z is not None:
-        mu = cosmo.distmod(z).value
-        ax.extra_y_ranges = {"Abs. Mag": Range1d(start=ax.y_range.start-mu, end=ax.y_range.end-mu)}
+        offset = absolute_mag_offset(z)
+        ax.extra_y_ranges = {"Abs. Mag": Range1d(start=ax.y_range.start-offset, end=ax.y_range.end-offset)}
         ax.add_layout(LinearAxis(y_range_name="Abs. Mag", axis_label="Abs. Mag"), 'right')
 
     if salt2:
@@ -1137,6 +1193,8 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
     photdata = get_all_phot_for_transient(request.user, transient_id).all().select_related(
         'created_by', 'modified_by', 'band', 'unit', 'photometry',
         'band__instrument','band__instrument__telescope')
+    usable, _dropped = PhotometryService.usable_points(photdata)  # the shared rules (#95)
+    photdata = photdata.filter(id__in=list(usable))
     if not photdata:
         return django.http.HttpResponse('')
 
@@ -1201,10 +1259,10 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
                     if 'bessell' in bandpassdict[str(p.band)]: zpsys = np.append(zpsys,'Vega')
                     else: zpsys = np.append(zpsys,'AB')
                 
-        elif p.flux and p.flux_zero_point and p.flux + 3*p.flux_err > 0:
+        elif p.flux and usable[p.id]['flux_ok'] and p.flux + 3*p.flux_err > 0:
             upperlimmjd = np.append(upperlimmjd,[dbmjd])
             upperlimdate = np.append(upperlimdate,[p.obs_date.strftime('%m/%d/%Y')])
-            upperlimmag = np.append(upperlimmag,[-2.5*np.log10(p.flux + 3*p.flux_err) + p.flux_zero_point])
+            upperlimmag = np.append(upperlimmag,[-2.5*np.log10(p.flux + 3*p.flux_err) + usable[p.id]['zp']])
             upperlimbandstr = np.append(upperlimbandstr,str(p.band))
             upperlimband = np.append(upperlimband,p.band)
             if p.mag_sys is None: upperlimmagsys = np.append(upperlimmagsys,'None')
@@ -1228,7 +1286,7 @@ def lightcurveplot_flux(request, transient_id, salt2=False):
         upperlimband = np.append(upperlimband,transient.non_detect_band)
         upperlimbandcolor = np.append(upperlimbandcolor,transient.non_detect_band.disp_color)
         
-    colorlist = ['#8dd3c7','#bebada','#fb8072','#80b1d3','#fdb462','#b3de69','#fccde5','#d9d9d9']
+    colorlist = BAND_FALLBACK_COLORS
     count = 0
     allband = np.append(band,upperlimband)
     allbandstr = np.append(bandstr,upperlimbandstr)

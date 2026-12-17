@@ -23,7 +23,7 @@ from . import dashboard_sets, view_utils
 from .candidate_ingest import CANDIDATE, DEFAULT_SOURCE, RUN_SEPARATOR, SUPERSEDED, _candidate_tags, find_by_name
 from .forms import TransientCommentForm
 from .transient_names import find_transient, name_q, transient_not_found
-from .common.utilities import angular_separation_arcsec
+from .common.utilities import absolute_mag_offset, angular_separation_arcsec, usable_redshift
 from .models import (
     AlternateTransientNames, Log, TagKind, Transient, TransientDiffImage, TransientPhotData,
     TransientStatus, TransientTag, TransientWebResource, WebAppColor,
@@ -547,22 +547,11 @@ def candidate_detail(request, slug):
 
 # --- the SED (observed and rest frame), one epoch at a time ---------------------------
 
-def _transient_host_z(transient):
-    """The host's redshift as a number (spec-z, else photo-z), for the rest-frame SED."""
-    host = transient.host
-    if host is None:
-        return None
-    if host.redshift is not None:
-        return host.redshift
-    return host.photo_z
-
-
 @login_required
 def candidate_sed(request, transient_id):
     """Observed and rest-frame SED of one epoch (?epoch=N, 0 is the latest) as Bokeh HTML, like the
     light curve: magnitude against wavelength, limits drawn at the 3-sigma limiting magnitude."""
     import math
-    from astropy.cosmology import FlatLambdaCDM
     from bokeh.embed import file_html
     from bokeh.layouts import column
     from bokeh.models import ColumnDataSource, HoverTool
@@ -599,8 +588,7 @@ def candidate_sed(request, transient_id):
         return HttpResponse('<p class="text-muted">No bands with a known wavelength in this epoch.</p>')
 
     colors = {b: Category10[10][i % 10] for i, b in enumerate(sorted({q['band'] for q in points}))}
-    z = _transient_host_z(transient)
-    cosmo = FlatLambdaCDM(H0=70, Om0=0.3)
+    z = usable_redshift(transient)
 
     def panel(title, xlabel, ylabel, xs, ys):
         fig = figure(width=600, height=280, sizing_mode='scale_width', title=title,
@@ -623,12 +611,11 @@ def candidate_sed(request, transient_id):
 
     figures = [panel('Observed', 'Observed wavelength (\u03bcm)', 'Observed AB mag',
                      [q['lam'] for q in points], [q['mag'] for q in points])]
-    if z is not None and z > 0:
-        dm = float(cosmo.distmod(z).value)
-        shift = 2.5 * math.log10(1 + z)
+    if z is not None:
+        offset = absolute_mag_offset(z)
         figures.append(panel('Rest frame, z = %.3f' % z, 'Rest wavelength (\u03bcm)', 'Absolute AB mag',
                              [q['lam'] / (1 + z) for q in points],
-                             [q['mag'] - dm + shift for q in points]))
+                             [q['mag'] - offset for q in points]))
     html = file_html(column(*figures, sizing_mode='scale_width'), CDN, 'SED')
     return HttpResponse(html.replace('width: 90%', 'width: 100%'))
 

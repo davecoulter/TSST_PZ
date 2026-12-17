@@ -38,6 +38,7 @@
                     <li><a href="#followup_tab" data-toggle="tab">Follow-up</a></li>
                     <li><a href="#resources_tab" data-toggle="tab">Resources</a></li>
                     <li><a href="#photometry_tab" data-toggle="tab">Detailed Photometry</a></li>
+                    <li><a href="#modeling_tab" data-toggle="tab" id="modeling_tab_header">Modeling <span class="label label-warning">beta</span></a></li>
                     <li><a href="#spectra_tab" data-toggle="tab">Spectra</a></li>
                     <li><a href="#hst_tab" data-toggle="tab" id="hst_tab_header">HST Data</a></li>
                     <li><a href="#chandra_tab" data-toggle="tab" id="chandra_tab_header">Chandra Data</a></li>
@@ -1064,6 +1065,10 @@
                             </tbody>
                         </table>
 
+                    </div>
+                    <div class="tab-pane" id="modeling_tab">
+                        <h4>Modeling for {{transient.name}}</h4>
+                        <div id="modeling_fragment"><p class="text-muted">Loading&hellip;</p></div>
                     </div>
                     <div class="tab-pane" id="spectra_tab">
                         <h4>Spectra for {{transient.name}}</h4>
@@ -2469,5 +2474,54 @@
       });
 //});
 
+    </script>
+    <script type="text/javascript">
+    // The Modeling tab (#95): loaded when first opened, reloaded after a run is started or finishes.
+    // A section with data-active is polled every few seconds until its run is done.
+    $(function() {
+        var modelingLoaded = false, modelingTimer = null;
+
+        function loadModeling() {
+            clearTimeout(modelingTimer);
+            $.get("{% url 'modeling_fragment' transient.id %}").done(function(html) {
+                $("#modeling_fragment").html(html);
+                pollModeling();
+            }).fail(function() {
+                $("#modeling_fragment").html('<p class="text-danger">The Modeling tab could not be loaded.</p>');
+            });
+        }
+
+        function pollModeling() {
+            var active = $("#modeling_fragment .modeling-section[data-active]");
+            if (!active.length) return;
+            modelingTimer = setTimeout(function() {
+                $.get(active.first().data("status-url")).done(function(json) {
+                    if (json.active) {
+                        active.first().find(".modeling-status").html(
+                            '<i class="fa fa-spinner fa-spin"></i> Run ' + json.status.toLowerCase() + '&hellip;');
+                        pollModeling();
+                    } else {
+                        loadModeling();
+                    }
+                });
+            }, 3000);
+        }
+
+        $("#modeling_tab_header").on("shown.bs.tab", function() {
+            if (!modelingLoaded) { modelingLoaded = true; loadModeling(); }
+        });
+
+        $("#modeling_fragment").on("click", ".modeling-run", function() {
+            var button = $(this);
+            button.prop("disabled", true);
+            $.post(button.data("url"), {csrfmiddlewaretoken: "{{ csrf_token }}"}).done(function() {
+                loadModeling();
+            }).fail(function(xhr) {
+                var message = (xhr.responseJSON && xhr.responseJSON.error) || "The run could not be started.";
+                button.closest(".modeling-section").find(".modeling-status").text(message);
+                button.prop("disabled", false);
+            });
+        });
+    });
     </script>
 {% endblock %}

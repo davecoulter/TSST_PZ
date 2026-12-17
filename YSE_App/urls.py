@@ -8,7 +8,7 @@ from rest_framework.schemas import get_schema_view
 from django.urls import path, re_path, include
 
 from . import views, view_utils, data_utils, table_utils, yse_views, candidate_ingest, candidate_views, tns_views
-from . import api_views
+from . import api_views, calculation_views, worker_api
 from .form_views import *
 from .yse_utils.yse_forms import MoveYSEFormView
 from . import surveypages
@@ -39,6 +39,13 @@ urlpatterns = [
     re_path(r'^tns/values/refresh/$', tns_views.tns_values_refresh, name='tns_values_refresh'),
     path('tns/report/<uuid:batch>/', tns_views.tns_report_results, name='tns_report_results'),
     path('tns/report/<uuid:batch>/check/', tns_views.tns_report_check, name='tns_report_check'),
+    # calculation workers (#95): token-only, deliberately not in the /api/ router
+    # the Modeling tab (#95): page views, login only; runs are not in the public API
+    path('modeling_fragment/<int:transient_id>/', calculation_views.modeling_fragment, name='modeling_fragment'),
+    path('modeling/<int:transient_id>/<str:calculation>/start/', calculation_views.calculation_start, name='calculation_start'),
+    path('modeling/<int:transient_id>/<str:calculation>/status/', calculation_views.calculation_status, name='calculation_status'),
+    path('worker/claim/', worker_api.ClaimView.as_view(), name='worker_claim'),
+    path('worker/runs/<uuid:run_id>/result/', worker_api.ResultView.as_view(), name='worker_result'),
     re_path(r'^personaldashboard/$', views.personaldashboard, name='personaldashboard'),
     re_path(r'^calendar/$', views.calendar, name='calendar'),
     re_path(r'^followup/$', views.followup, name='followup'),

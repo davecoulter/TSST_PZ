@@ -82,6 +82,23 @@ class TNSBotAdmin(AuditedAdmin):
 		return tns_client.has_key(bot)
 
 
+@admin.register(CalculationRun)
+class CalculationRunAdmin(admin.ModelAdmin):
+	"""Value-added calculation runs (#95): read-only, for inspecting and deleting. Deleting a run removes
+	it from every page on the next refresh; its input and manifest files in JOB_LOGS_DIR stay (they hold
+	the data it used: delete them too if that data was shared by mistake)."""
+	list_display = ('run_id', 'transient', 'calculation', 'status', 'created_by', 'created_date', 'finished')
+	list_filter = ('calculation', 'status')
+	search_fields = ('transient__name', 'run_id')
+	readonly_fields = [f.name for f in CalculationRun._meta.fields]
+
+	def has_add_permission(self, request):
+		return False
+
+	def has_change_permission(self, request, obj=None):
+		return False
+
+
 admin.site.register(TransientStatus)
 admin.site.register(FollowupStatus)
 admin.site.register(TaskStatus)

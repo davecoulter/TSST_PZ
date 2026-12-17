@@ -1,0 +1,3 @@
+# The inference worker runs Python 3.12 (#95); the root config targets the web image's 3.8.
+extend = "../ruff.toml"
+target-version = "py312"

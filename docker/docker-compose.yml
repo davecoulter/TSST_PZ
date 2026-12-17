@@ -9,6 +9,8 @@ services:
             - ${VOL}:/app
             - ./entrypoints:/app/Entrypoints
             - ${VOL_GHOST}:/app/ghost_logs
+            # calculation runs' input and manifest files (settings.ini [calculations] JOB_LOGS_DIR)
+            - ${VOL_JOB_LOGS:-../job_logs}:/app/job_logs
         command: bash ./Entrypoints/docker-compose-up-entrypoint.sh
         ports:
         - "${LOCAL_WEB_PORT:-8001}:8000"
@@ -65,6 +67,23 @@ services:
       volumes:
         - ./nginx/default.conf:/etc/nginx/conf.d/default.conf
         - ${STATIC_VOL}:/static
+      depends_on:
+        - web
+      restart: unless-stopped
+      networks:
+        - tsst_net
+    # The inference worker (#95): claims calculation runs (SELDON) from web and posts the results back.
+    # Off unless turned on: COMPOSE_PROFILES=inference in .env (or docker compose --profile inference up).
+    # Needs STZ_WORKER_TOKEN in .env: the API token of the inference-worker account (inference/README.md).
+    inference:
+      container_name: tsstpz_inference_container
+      image: "ghcr.io/davecoulter/stz_inference:${INFERENCE_TAG:-latest}"
+      profiles: ["inference"]
+      environment:
+        STZ_URL: http://web:8000
+        STZ_WORKER_TOKEN: ${STZ_WORKER_TOKEN:-}
+        INFERENCE_CALCULATIONS: seldon
+        INFERENCE_IMAGE: "ghcr.io/davecoulter/stz_inference:${INFERENCE_TAG:-latest}"
       depends_on:
         - web
       restart: unless-stopped

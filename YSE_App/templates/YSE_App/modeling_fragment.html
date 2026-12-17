@@ -1,0 +1,57 @@
+{% comment %}
+The Modeling tab's content (#95), loaded by transient_detail.html when the tab opens and after each run.
+One section per calculation (calculation_views.DISPLAYS). A section with data-active is polled until its
+run finishes.
+{% endcomment %}
+{% for s in sections %}
+<div class="box box-primary modeling-section" data-calculation="{{ s.calculation }}"
+     data-status-url="{% url 'calculation_status' transient.id s.calculation %}"{% if s.active %} data-active="1"{% endif %}>
+    <div class="box-header with-border">
+        <h3 class="box-title">{{ s.label }} <span class="label label-warning">beta</span></h3>
+        <div class="box-tools">
+            <button type="button" class="btn btn-primary btn-sm modeling-run"
+                    data-url="{% url 'calculation_start' transient.id s.calculation %}"
+                    {% if s.active or not s.usable_points %}disabled{% endif %}>Run {{ s.label }} (beta)</button>
+        </div>
+    </div>
+    <div class="box-body">
+        <p class="text-muted small">An experimental model: classifications and redshifts are for exploration, not for reporting.</p>
+        <p class="modeling-status">
+            {% if s.active %}<i class="fa fa-spinner fa-spin"></i> Run {{ s.active.get_status_display }}&hellip;{% endif %}
+        </p>
+        {% if not s.usable_points %}
+            <p>No photometry {{ s.label }} can use{% if s.dropped_points %} ({{ s.dropped_points }} point{{ s.dropped_points|pluralize }} left out){% endif %}.</p>
+        {% endif %}
+        {% if s.failed %}
+            <div class="alert alert-danger">The last run failed: {{ s.failed.message|default:"no message" }}</div>
+        {% endif %}
+        {% for line in s.stale %}
+            <div class="callout callout-warning" style="margin-bottom: 8px;">{{ line }}</div>
+        {% endfor %}
+        {% if s.run %}
+            {% for warning in s.warnings %}
+                <div class="callout callout-warning" style="margin-bottom: 8px;">{{ warning }}</div>
+            {% endfor %}
+            <div class="row">
+                <div class="col-md-8">{{ s.plots.0|safe }}</div>
+                <div class="col-md-4">
+                    {{ s.plots.1|safe }}
+                    <table class="table table-condensed">
+                        {% for name, p in s.top_classes %}
+                            <tr><td>{% if forloop.first %}<b>{{ name }}</b>{% else %}{{ name }}{% endif %}</td><td>{{ p|floatformat:3 }}</td></tr>
+                        {% endfor %}
+                        {% if s.redshift is not None %}<tr><td>Redshift ({{ s.label }})</td><td>{{ s.redshift|floatformat:3 }}</td></tr>{% endif %}
+                    </table>
+                    <p class="small text-muted" style="word-break: break-all;">
+                        Run {{ s.run.finished|date:"Y-m-d H:i" }} UTC by {{ s.run.created_by.username }}, on {{ s.points_used }} point{{ s.points_used|pluralize }}{% if s.dropped_points %} ({{ s.dropped_points }} left out){% endif %}.<br>
+                        Model: {{ s.version.plugin.model_config|default:"unknown" }}{% if s.version.plugin.weights_revision %} @ {{ s.version.plugin.weights_revision|slice:":7" }}{% endif %}{% if s.version.plugin.seldon_ref %}, code {{ s.version.plugin.seldon_ref }}{% endif %}.
+                    </p>
+                </div>
+            </div>
+            {{ s.script|safe }}
+        {% elif s.usable_points and not s.active %}
+            <p>No {{ s.label }} result for this transient yet.</p>
+        {% endif %}
+    </div>
+</div>
+{% endfor %}

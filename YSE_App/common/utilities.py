@@ -4,7 +4,12 @@ import astropy.units as u
 import numpy as np
 from astroplan import Observer
 from astropy.time import Time
+from astropy.cosmology import FlatLambdaCDM
+import math
 import requests
+
+# The site's one cosmology, for distances on plots and pages.
+COSMO = FlatLambdaCDM(H0=70, Om0=0.3)
 
 def coordstr_to_decimal(coord):
 	if ',' in coord:
@@ -154,3 +159,24 @@ def find_nearest_within(queryset, ra, dec, radius_arcsec):
 		if sep <= radius_arcsec and (nearest_sep is None or sep < nearest_sep):
 			nearest, nearest_sep = obj, sep
 	return(nearest,nearest_sep)
+
+def is_usable_redshift(z):
+	"""A redshift distances can use: a finite number above 0. A sentinel like -99 (#71) isn't one."""
+	return z is not None and math.isfinite(z) and z > 0
+
+def usable_redshift(transient):
+	"""The transient's best redshift for distances: its own, else its host's spec-z, else the host's
+	photo-z, skipping any that isn't usable. None if there's none."""
+	host = transient.host
+	for z in (transient.redshift,
+	          host.redshift if host else None,
+	          host.photo_z if host else None):
+		if is_usable_redshift(z):
+			return float(z)
+	return None
+
+def absolute_mag_offset(z):
+	"""m - M for a source at redshift z (> 0): the distance modulus minus 2.5 log10(1+z). The second
+	term is the bandwidth compression of a flat-f_nu (AB) spectrum, the simplest K-correction; without
+	it, absolute magnitudes of high-redshift sources come out too bright. M = m - absolute_mag_offset(z)."""
+	return float(COSMO.distmod(z).value) - 2.5*math.log10(1 + z)
