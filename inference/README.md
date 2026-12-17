@@ -59,6 +59,28 @@ The image needs no network at start: the weights and SELDON's filter curves are 
 2. Add it to the group **Calculation Workers**, which migration `0016` creates with the `work_calculations` permission. Don't make it staff or a superuser.
 3. Under **Auth Token → Tokens**, add a token for it, and put the key in `docker/.env` as `STZ_WORKER_TOKEN`. To revoke it, delete the token.
 
+## Replay a run
+
+Every run leaves `<run_id>.input.json` and `<run_id>.manifest.json` in STZ's job-logs folder (`JOB_LOGS_DIR`; on the host, `VOL_JOB_LOGS`), under `<calculation>/<YYYY-MM-DD>/`. The input file is exactly the document the worker received, and the manifest's `worker_version` names the image and model. To rerun a run offline, from its date folder:
+
+```bash
+docker run --rm --network none \
+  -v "$PWD/<run_id>.input.json:/in.json:ro" \
+  -e SELDON_EXTRA_BANDS= \
+  ghcr.io/davecoulter/stz_inference:<tag from the manifest> \
+  python -c "
+import json
+from plugins.seldon import SeldonPlugin
+p = SeldonPlugin(); p.load()
+o = p.run_one(json.load(open('/in.json')))
+print(o.status, o.message)
+print(json.dumps(o.result, indent=1))"
+```
+
+- `SELDON_EXTRA_BANDS=` (empty) matches runs by `seldon-plugin 1`, which had no extra bands. For `seldon-plugin 2` runs, drop that line so the image's default bands apply; the manifest lists them under `extra_bands`.
+- The result should match the run's stored result exactly. It only can if the manifest's image tag still points at the same build: a tag can be moved, and `dev` is a local build.
+- To try the same input on a newer model, use a newer image tag instead.
+
 ## Test
 
 ```bash
