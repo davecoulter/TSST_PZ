@@ -28,12 +28,14 @@ docker build -t stz_inference:dev \
   inference/
 ```
 
-To publish for production, build both architectures (the server is amd64) and push to ghcr. The tag names what's inside: SELDON's code, the weights config, the weights revision and the plug-in version (`p2`), so a new image never overwrites a tag production uses. The image is linked to this repo by its `org.opencontainers.image.source` label, so the package shows on the repo's page:
+To publish for production, build both architectures (the server is amd64) and push to ghcr. The tag names what's inside: SELDON's code, the weights config, the weights revision and the plug-in version (`p2`), so a new image never overwrites a tag production uses. The `--annotation` links the package to this repo, so it shows on the repo's page (for a two-architecture image GitHub reads the top-level index, not the Dockerfile's `LABEL`):
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 \
   -t ghcr.io/davecoulter/stz_inference:seldon-v1.3.0-v5-a779d75-p2 \
-  -t ghcr.io/davecoulter/stz_inference:latest --push inference/
+  -t ghcr.io/davecoulter/stz_inference:latest \
+  --annotation "index:org.opencontainers.image.source=https://github.com/davecoulter/TSST_PZ" \
+  --push inference/
 ```
 
 ## Run
