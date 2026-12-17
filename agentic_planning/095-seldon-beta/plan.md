@@ -223,10 +223,9 @@ Production, after the PR merges. Image: `ghcr.io/davecoulter/stz_inference:seldo
    docker compose exec web python3 manage.py shell -c "from django.contrib.auth.models import User, Group; u, _ = User.objects.get_or_create(username='inference-worker'); u.set_unusable_password(); u.is_staff = False; u.save(); u.groups.add(Group.objects.get(name='Calculation Workers'))"
    ```
    Then, in the admin, **Auth Token → Tokens → Add token** for `inference-worker`.
-4. `docker/.env`: `COMPOSE_PROFILES=inference`, `INFERENCE_TAG=seldon-v1.3.0-v5-a779d75-p2`, `STZ_WORKER_TOKEN=<the key>`.
+4. `docker/.env`: `COMPOSE_PROFILES=inference`, `INFERENCE_TAG=seldon-v1.3.0-v5-a779d75-p2`, `STZ_WORKER_TOKEN=<the key>`, and `VOL_JOB_LOGS=<host folder>`. Create that folder first, writable by `WEB_UID`/`WEB_GID` (a folder Docker creates is owned by root). `settings.ini`: add the `[calculations]` section from `public_settings.ini`.
 5. `docker compose pull inference && docker compose up -d`. **`web` restarts too,** because it reads `.env` and `.env` changed: a few seconds' blip.
 6. Check: `docker compose logs inference` ends with "serving seldon from http://web:8000". Run SELDON on one Roman transient from its Modeling tab, and look at its manifest under `job_logs/seldon/<date>/`.
-7. Optional: a `[calculations]` section in `settings.ini` to put `job_logs/` elsewhere (docker/README.md, section 7).
 
 **To turn it off:** remove `inference` from `COMPOSE_PROFILES` and `docker compose stop inference`. The tab still works; new runs stay "ready" until a worker comes back.
 

@@ -9,6 +9,8 @@ services:
             - ${VOL}:/app
             - ./entrypoints:/app/Entrypoints
             - ${VOL_GHOST}:/app/ghost_logs
+            # calculation runs' input and manifest files (settings.ini [calculations] JOB_LOGS_DIR)
+            - ${VOL_JOB_LOGS:-../job_logs}:/app/job_logs
         command: bash ./Entrypoints/docker-compose-up-entrypoint.sh
         ports:
         - "${LOCAL_WEB_PORT:-8001}:8000"

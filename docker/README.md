@@ -17,6 +17,7 @@ The stack is three containers under the compose project `tsstpz`: `web` (Django)
 | `LOCAL_WEB_PORT` | Host port for Django directly (default 8001) |
 | `LOCAL_DB_PORT` | Host port for MySQL (default 53306) |
 | `LOCAL_DEBUG_PORT` | Host port for the debugger (default 5678) |
+| `VOL_JOB_LOGS` | Host folder for calculation runs' input and manifest files (section 7; default `../job_logs`, the repo root) |
 | `COMPOSE_PROFILES` | Optional. `inference` turns on the inference worker (section 7) |
 | `INFERENCE_TAG` | The inference image's tag (default `latest`) |
 | `STZ_WORKER_TOKEN` | The inference worker's API token (section 7) |
@@ -132,7 +133,7 @@ The `inference` container runs calculations on transients, SELDON first (#95): s
 
 To try a locally built image, tag it under the name compose expects: `docker tag stz_inference:dev ghcr.io/davecoulter/stz_inference:dev`, then set `INFERENCE_TAG=dev`.
 
-Each run leaves `<run_id>.input.json` and `<run_id>.manifest.json` under `job_logs/<calculation>/<date>/`, in the repo root by default. To change that, or the lease and retry settings, add an optional section to `settings.ini`:
+STZ (`web`, not the worker) writes each run's `<run_id>.input.json` and `<run_id>.manifest.json` under `<calculation>/<date>/` in the host folder `VOL_JOB_LOGS`, mounted in `web` at `/app/job_logs`. The default is `job_logs/` in the repo root (git-ignored). Create the folder before starting the stack, writable by `WEB_UID`/`WEB_GID`: a folder Docker creates is owned by root. The `[calculations]` section of `settings.ini` (all optional, defaults shown) holds the in-container path and the lease and retry settings:
 
 ```ini
 [calculations]
