@@ -34,8 +34,16 @@ ENV SELDON_REF=${SELDON_REF} \
     SELDON_WEIGHTS_REVISION=${SELDON_WEIGHTS_REVISION} \
     SELDON_MODEL_DIR=/opt/seldon_weights/${SELDON_MODEL_CONFIG}
 
+# Bands SELDON wasn't trained on, added from sncosmo's filter curves (experimental; see plugins/seldon.py):
+# the JWST NIRCam wide and medium filters
+ARG SELDON_EXTRA_BANDS=f070w,f090w,f115w,f140m,f150w,f162m,f182m,f200w,f210m,f250m,f277w,f300m,f335m,f356w,f360m,f410m,f430m,f444w,f460m,f480m
+ENV SELDON_EXTRA_BANDS=${SELDON_EXTRA_BANDS}
+
 COPY . .
-# Load the model once at build: SELDON fetches its filter curves (sncosmo) on first load, so they're
-# in the image and a container start needs no network
+# Load the model once at build: SELDON fetches its filter curves (sncosmo), and the extra bands', on first
+# load, so they're in the image and a container start needs no network
 RUN python -c "from plugins.seldon import SeldonPlugin; SeldonPlugin().load()"
+# Links the ghcr package to the repo (last, so changing it doesn't invalidate the layers above)
+LABEL org.opencontainers.image.source="https://github.com/davecoulter/TSST_PZ" \
+      org.opencontainers.image.description="STZ inference worker: value-added calculations (SELDON)"
 CMD ["python", "-m", "runner"]

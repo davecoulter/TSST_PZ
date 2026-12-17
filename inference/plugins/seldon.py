@@ -9,6 +9,12 @@ SELDON's format is here, not in STZ, so a new model never needs an STZ deploy:
     LSST, DES, PS1 and ZTF); points in bands it doesn't know are left out and listed in the manifest
   - times are MJDs; the model works in days since the first point
 
+Bands beyond the model's own (SELDON_EXTRA_BANDS, sncosmo names; the image adds the JWST NIRCam filters):
+SELDON describes a band by its filter curve, sampled on a fixed wavelength grid, and its learned layers work
+from that curve. So a band it wasn't trained on can be added by sampling its sncosmo curve the same way and
+appending the row after the model's own, which keep their indices (results in those bands don't change).
+That is extrapolation: a run that uses one carries a warning and lists them (Jack's go-ahead, 2026-12-16).
+
 The image fixes the code (SELDON_REF), the weights config and its revision (SELDON_MODEL_CONFIG,
 SELDON_WEIGHTS_REVISION); SELDON_MODEL_DIR is where the Dockerfile put the weights.
 """
@@ -21,7 +27,7 @@ from plugins.base import SUCCESSFUL, Outcome, Plugin
 
 log = logging.getLogger(__name__)
 
-PLUGIN_VERSION = 'seldon-plugin 1'
+PLUGIN_VERSION = 'seldon-plugin 2'
 SELDON_ZP = 27.5
 FORECAST_POINTS = 100   # per band
 FORECAST_PADDING = 10.0  # days before the first and after the last point
@@ -31,15 +37,19 @@ DETECTION_SNR = 5.0     # as in the notebook
 class SeldonPlugin(Plugin):
     name = 'seldon'
 
-    def __init__(self):
+    def __init__(self, extra_bands=None):
         self.experiment = None
         self.warn_min_points = int(os.environ.get('SELDON_WARN_MIN_POINTS', '5'))
+        if extra_bands is None:
+            extra_bands = os.environ.get('SELDON_EXTRA_BANDS', '').split(',')
+        self.extra_bands = sorted({b.strip().lower() for b in extra_bands if b.strip()})
 
     def version(self):
         return {'plugin': PLUGIN_VERSION,
                 'seldon_ref': os.environ.get('SELDON_REF', ''),
                 'model_config': os.environ.get('SELDON_MODEL_CONFIG', ''),
-                'weights_revision': os.environ.get('SELDON_WEIGHTS_REVISION', '')}
+                'weights_revision': os.environ.get('SELDON_WEIGHTS_REVISION', ''),
+                'extra_bands': ','.join(self.extra_bands)}
 
     def load(self):
         """Load the model once, on CPU, without its training data (setup_from_data = False)."""
@@ -65,9 +75,54 @@ class SeldonPlugin(Plugin):
         experiment.eval()
         self.experiment, self.torch = experiment, torch
         self.bandpass = experiment.model.embedder.band_embedding.bandpass
+        self.trained_bands = experiment.model.embedder.band_embedding.num_bands  # indices below are its own
+        self.add_bands(self.extra_bands)
         # class index -> name ('Unknown' is -1: not an output)
         self.class_names = {i: name for name, i in experiment.class_map.items() if i >= 0}
         log.info('SELDON loaded in %.1fs from %s', time.time() - started, folder.name)
+
+    def sample_curve(self, name):
+        """An sncosmo filter curve on the model's wavelength grid, exactly as TAE's BandPassEmbedding samples
+        its own (linear interpolation, zero outside the curve, then its max_norm/logscale options)."""
+        import numpy as np
+        import sncosmo
+        from scipy.interpolate import interp1d
+        embedding = self.experiment.model.embedder.band_embedding
+        band = sncosmo.get_bandpass(name)
+        grid = embedding.lambda_grid.flatten().numpy().astype(np.float64)
+        curve = interp1d(band.wave, band.trans, fill_value=0.0, bounds_error=False)(grid * embedding.lambda_scale)
+        curve = curve.astype(np.float32)[None, :]
+        if embedding.max_norm:
+            curve = curve / curve.max(axis=1, keepdims=True)
+        curve = self.torch.tensor(curve)
+        if embedding.logscale:
+            curve = self.torch.log(curve).clamp_min(-44.0)
+        return curve, (band.wave, band.trans)
+
+    def add_bands(self, names):
+        """Append bands the model doesn't know, after its own, so its own keep their indices."""
+        embedding = self.experiment.model.embedder.band_embedding
+        data = self.experiment.data
+        rows = []
+        for name in names:
+            if name in self.bandpass:
+                continue
+            curve, raw = self.sample_curve(name)
+            index = embedding.num_bands + len(rows)
+            rows.append(curve)
+            self.bandpass[name] = index
+            if self.bandpass.index_to_filter is not None:
+                self.bandpass.index_to_filter[index] = raw
+            # the model's helpers name bands through its data module's maps
+            if getattr(data, 'band_index_map', None) is not None:
+                data.band_index_map[name] = index
+            if getattr(data, 'index_band_map', None) is not None:
+                data.index_band_map[index] = name
+        if rows:
+            weight = self.torch.cat([embedding.emb.weight.detach()] + rows)
+            embedding.emb = self.torch.nn.Embedding.from_pretrained(weight, freeze=True)
+            embedding.num_bands = self.bandpass.num_bands = weight.shape[0]
+            log.info('added %d bands SELDON was not trained on: %s', len(rows), ', '.join(names))
 
     def run(self, documents):
         return [self.run_one(document) for document in documents]
@@ -122,7 +177,10 @@ class SeldonPlugin(Plugin):
                 'flux': [round(float(f), 4) for f in curve['flux_pred'][0][index]],
                 'flux_err': [round(float(e), 4) for e in curve['flux_error_pred'][0][index]],
             }
+        untrained = sorted({r[4] for r in rows if r[3] >= self.trained_bands})
         warnings = []
+        if untrained:
+            warnings.append('Uses bands SELDON was not trained on (%s): an experimental result.' % ', '.join(untrained))
         if len(rows) < self.warn_min_points:
             warnings.append('Too few points for a useful fit (%d; SELDON needs at least 1, and works best '
                             'with %d or more).' % (len(rows), self.warn_min_points))
@@ -132,6 +190,7 @@ class SeldonPlugin(Plugin):
             'forecast': {'zp': SELDON_ZP, 'bands': forecast},
             'embedding': [round(float(v), 6) for v in embeddings['z_mean'][0]],
             'points_used': len(rows),
+            'untrained_bands': untrained,
             'warnings': warnings,
         }
         return Outcome(SUCCESSFUL, result, '', extra)

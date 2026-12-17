@@ -28,11 +28,12 @@ docker build -t stz_inference:dev \
   inference/
 ```
 
-To publish for production, build both architectures (the server is amd64) and push to ghcr. The tag should name what's inside:
+To publish for production, build both architectures (the server is amd64) and push to ghcr. The tag names what's inside: SELDON's code, the weights config, the weights revision and the plug-in version (`p2`), so a new image never overwrites a tag production uses. The image is linked to this repo by its `org.opencontainers.image.source` label, so the package shows on the repo's page:
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/davecoulter/stz_inference:seldon-v1.3.0-v5-a779d75 --push inference/
+  -t ghcr.io/davecoulter/stz_inference:seldon-v1.3.0-v5-a779d75-p2 \
+  -t ghcr.io/davecoulter/stz_inference:latest --push inference/
 ```
 
 ## Run
@@ -47,6 +48,7 @@ The `inference` service in `docker/docker-compose.yml` runs it next to STZ. It's
 | `INFERENCE_CLAIM_LIMIT` | Runs per claim; `1` for now |
 | `INFERENCE_IMAGE` | The image tag, recorded with every run |
 | `SELDON_WARN_MIN_POINTS` | Optional. Below this many points a SELDON result carries a warning (default `5`) |
+| `SELDON_EXTRA_BANDS` | Bands SELDON wasn't trained on, by sncosmo name, added from their filter curves. The image sets the 20 JWST NIRCam filters (a build argument of the same name). Results that use one are marked experimental |
 
 The image needs no network at start: the weights and SELDON's filter curves are fetched at build.
 
@@ -65,7 +67,7 @@ docker run --rm --network none stz_inference:dev python -m pytest -q tests
 
 ## SELDON's result
 
-`class_probs` (12 classes, summing to 1), `redshift`, `forecast` (`zp` 27.5 and, per observed band, `mjd`/`flux`/`flux_err` on 100 points from 10 days before the first point to 10 after the last), `embedding` (the 6 latent means), `points_used`, `warnings`. Points in bands the model doesn't know are left out and listed in the manifest (`skipped_bands`).
+`class_probs` (12 classes, summing to 1), `redshift`, `forecast` (`zp` 27.5 and, per observed band, `mjd`/`flux`/`flux_err` on 100 points from 10 days before the first point to 10 after the last), `embedding` (the 6 latent means), `points_used`, `untrained_bands` (the bands used that SELDON wasn't trained on), `warnings`. Points in bands the model doesn't know are left out and listed in the manifest (`skipped_bands`).
 
 ## Adding a calculation
 

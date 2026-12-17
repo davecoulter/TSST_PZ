@@ -26,9 +26,26 @@ ROMAN = [  # id, mjd, band, instrument, flux (nJy), flux_err, zp, zp_flag
 ]
 
 
+NIRCAM = [  # Eos-like: JWST NIRCam only, zero point 28.9
+    (11, 61200.10, 'F277W', 'NIRCam', 40.0, 4.0, 28.9, None),
+    (12, 61200.11, 'F356W', 'NIRCam', 55.0, 5.0, 28.9, None),
+    (13, 61210.10, 'F277W', 'NIRCam', 80.0, 4.0, 28.9, None),
+    (14, 61210.11, 'F444W', 'NIRCam', 70.0, 6.0, 28.9, None),
+    (15, 61220.10, 'F300M', 'NIRCam', 60.0, 5.0, 28.9, None),
+    (16, 61220.11, 'F410M', 'NIRCam', 50.0, 6.0, 28.9, None),
+]
+
+
 @pytest.fixture(scope='module')
 def seldon():
-    plugin = SeldonPlugin()
+    plugin = SeldonPlugin()  # the image's SELDON_EXTRA_BANDS: the NIRCam filters
+    plugin.load()
+    return plugin
+
+
+@pytest.fixture(scope='module')
+def seldon_own_bands():
+    plugin = SeldonPlugin(extra_bands=[])
     plugin.load()
     return plugin
 
@@ -60,15 +77,43 @@ def test_a_real_run_returns_classes_redshift_forecast_and_embedding(seldon):
     assert len(f062['mjd']) == len(f062['flux']) == len(f062['flux_err']) == 100
     assert f062['mjd'][0] < 61316.41 and f062['mjd'][-1] > 61326.20  # padded around the data, in MJD
     assert len(result['embedding']) == 6
-    assert result['warnings'] == []
+    assert result['warnings'] == [] and result['untrained_bands'] == []
     assert outcome.extra == {'points_in': 6, 'points_used': 6, 'skipped_bands': []}
 
 
 def test_few_points_still_run_with_a_warning_and_no_known_bands_fail(seldon):
     [few, none] = seldon.run([document(ROMAN[:2]),
-                              document([(9, 61316.4, 'F444W', 'NIRCam', 5.0, 1.0, 23.9, None)])])
+                              document([(9, 61316.4, 'F999X', 'Imaginary', 5.0, 1.0, 23.9, None)])])
     assert few.status == SUCCESSFUL and 'Too few points' in few.result['warnings'][0]
-    assert none.status == FAILED and 'F444W' in none.message
+    assert none.status == FAILED and 'F999X' in none.message
+
+
+def test_added_bands_are_sampled_exactly_like_the_models_own(seldon):
+    import torch
+    stored = seldon.experiment.model.embedder.band_embedding.emb.weight
+    # The checkpoint keeps the curves the model was trained with. Roman and ZTF still match sncosmo's today;
+    # LSST's have since been revised in sncosmo, so they're no test of the sampling.
+    for name in ('f062', 'f213', 'ztfg', 'ztfr'):
+        curve, _ = seldon.sample_curve(name)
+        assert torch.allclose(curve[0], stored[seldon.bandpass[name]], atol=1e-5), name
+    assert seldon.bandpass['f444w'] >= seldon.trained_bands == 28
+    assert 'f070w,f090w' in seldon.version()['extra_bands']
+
+
+def test_nircam_runs_with_a_warning_and_lists_the_untrained_bands(seldon):
+    [outcome] = seldon.run([document(NIRCAM)])
+    assert outcome.status == SUCCESSFUL, outcome.message
+    assert outcome.result['untrained_bands'] == ['F277W', 'F300M', 'F356W', 'F410M', 'F444W']
+    assert 'not trained on (F277W, F300M, F356W, F410M, F444W)' in outcome.result['warnings'][0]
+    assert sorted(outcome.result['forecast']['bands']) == ['F277W', 'F300M', 'F356W', 'F410M', 'F444W']
+
+
+def test_adding_bands_leaves_results_in_the_models_own_bands_unchanged(seldon, seldon_own_bands):
+    [with_extra] = seldon.run([document(ROMAN)])
+    [without] = seldon_own_bands.run([document(ROMAN)])
+    assert with_extra.result == without.result
+    [refused] = seldon_own_bands.run([document(NIRCAM)])
+    assert refused.status == FAILED
 
 
 def test_the_same_input_gives_the_same_result(seldon):

@@ -215,7 +215,7 @@ A new **Modeling** tab, next to "Detailed Photometry". It contains the button, t
 1. Whether `class_map` and the forecast call in v1.3.0 match Jack's notebook exactly. Confirm with Jack while building the plug-in.
 
 ## Deploy
-Production, after the PR merges. Image: `ghcr.io/davecoulter/stz_inference:seldon-v1.3.0-v5-a779d75` (amd64 and arm64, public).
+Production, after the PR merges. Image: `ghcr.io/davecoulter/stz_inference:seldon-v1.3.0-v5-a779d75-p2` (amd64 and arm64, public).
 1. On the server: `git pull` on `master`, then back up the database.
 2. `docker compose exec web python3 manage.py migrate` (Dave). It applies `0016_calculationrun`: the table, the `work_calculations` permission and the "Calculation Workers" group.
 3. The worker's account, with no password at all:
@@ -223,7 +223,7 @@ Production, after the PR merges. Image: `ghcr.io/davecoulter/stz_inference:seldo
    docker compose exec web python3 manage.py shell -c "from django.contrib.auth.models import User, Group; u, _ = User.objects.get_or_create(username='inference-worker'); u.set_unusable_password(); u.is_staff = False; u.save(); u.groups.add(Group.objects.get(name='Calculation Workers'))"
    ```
    Then, in the admin, **Auth Token → Tokens → Add token** for `inference-worker`.
-4. `docker/.env`: `COMPOSE_PROFILES=inference`, `INFERENCE_TAG=seldon-v1.3.0-v5-a779d75`, `STZ_WORKER_TOKEN=<the key>`.
+4. `docker/.env`: `COMPOSE_PROFILES=inference`, `INFERENCE_TAG=seldon-v1.3.0-v5-a779d75-p2`, `STZ_WORKER_TOKEN=<the key>`.
 5. `docker compose pull inference && docker compose up -d`. **`web` restarts too,** because it reads `.env` and `.env` changed: a few seconds' blip.
 6. Check: `docker compose logs inference` ends with "serving seldon from http://web:8000". Run SELDON on one Roman transient from its Modeling tab, and look at its manifest under `job_logs/seldon/<date>/`.
 7. Optional: a `[calculations]` section in `settings.ini` to put `job_logs/` elsewhere (docker/README.md, section 7).
@@ -281,3 +281,8 @@ Production, after the PR merges. Image: `ghcr.io/davecoulter/stz_inference:seldo
   - Model output, for Jack: 7 of 13 come out KN, 4 of them at 0.94-1.0. A known model issue, not a framework one.
   - **Changing `docker/.env` recreates `web`,** since `web` reads it too. Noted in Deploy.
   - Docs: `docker/README.md` section 7 (the worker), the `.env` variables, and the test-database name pin for a schema other than `YSE`.
+- **2026-12-16 (amendment: NIRCam bands, Jack's go-ahead):** Eos (260 JWST NIRCam points) failed with "No points in bands SELDON knows". SELDON describes a band by its filter curve sampled on a fixed grid (0.01-100 µm, 2048 log-spaced points), and its learned layers work from the curve, so a new band needs only its curve. The plug-in (`seldon-plugin 2`) now samples the sncosmo curves listed in `SELDON_EXTRA_BANDS` exactly as TAE does and appends them after the model's 28, which keep their indices. The image adds the 20 NIRCam wide and medium filters.
+  - Roman results are identical with and without the extra bands (tested). A run using an added band gets the warning "Uses bands SELDON was not trained on (…): an experimental result" and lists them in `untrained_bands`. The extra-band list is part of the version, so earlier runs show "newer model available".
+  - Eos now runs: SLSN 0.18, CART 0.15, SNIIn 0.14, z 0.23. A flat answer, as expected from extrapolation.
+  - **Checked with Jack:** adding bands moves nothing. With and without the extras, every original name keeps its index, rows 0-27 are bit-identical, and so is the band embedding computed for each name (`lsstr` included). `model.band_embedding` and `model.embedder.band_embedding` are one module.
+  - **For Jack, open:** the stored curves come from the checkpoint. 22 of 28 match sncosmo 2.13.3 to float precision (DES, Roman, PS1, ZTF). All 6 LSST rows differ (max 0.04-0.22) though each has its band's central wavelength (within 0.005 µm): a different version of the same throughputs, not a mix-up. sncosmo now serves "LSST baseline total throughputs, v1.9" (retrieved 31 Oct 2026). Which version was the model trained with? Runs use the checkpoint's curves, so results aren't affected. Jack: the curves were cached some time before 31 Oct 2026, the model is robust to small changes in transmission, and it doesn't matter for Roman/JWST now; at his request, filed as skai-institute/seldon#9.
